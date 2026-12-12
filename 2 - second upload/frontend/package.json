@@ -1,0 +1,30 @@
+{
+  "name": "repwise-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The website: pages, screens, buttons and design (Next.js).",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "cf:build": "opennextjs-cloudflare build --config ../wrangler.jsonc",
+    "cf:preview": "opennextjs-cloudflare build --config ../wrangler.jsonc && opennextjs-cloudflare preview --config ../wrangler.jsonc",
+    "cf:deploy": "opennextjs-cloudflare build --config ../wrangler.jsonc && opennextjs-cloudflare deploy --config ../wrangler.jsonc"
+  },
+  "dependencies": {
+    "lucide-react": "^1.89.0",
+    "next": "^16.5.1",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@opennextjs/cloudflare": "1.20.20",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.5",
+    "wrangler": "4.172.1"
+  }
+}
