@@ -1,0 +1,39 @@
+// Settings for putting the website on Cloudflare Workers. See the README, "Putting it online on Cloudflare".
+//
+// Cloudflare's tool (wrangler) reads this file when it publishes the website. Paths in it are counted from the main
+// folder, even though the website itself lives in the "frontend" folder.
+//
+// Secrets (AUTH_SECRET, DATABASE_URL, DATABASE_AUTH_TOKEN, CRON_SECRET, SMTP_...) are NOT written here, because this
+// file is uploaded to GitHub. Type them in Cloudflare: open your Worker, then Settings, then Variables and Secrets.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+
+  // THE ONE LINE TO CHECK. This must be exactly the name your Worker has in Cloudflare (it is shown at the top of the
+  // Worker's page). When the two differ, Cloudflare's build stops with a message saying that the name in this file
+  // must match the name of your Worker.
+  "name": "alpha-elite-gym",
+
+  // The Worker's front door (frontend/custom-worker.ts). It wraps the website that the build makes and adds the job
+  // that runs every 30 minutes.
+  "main": "frontend/custom-worker.ts",
+
+  // The date the Worker's behaviour is frozen at, and the Node.js support the website needs.
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+
+  // The pictures, styles and scripts of the website (made by "npm run build:cloudflare").
+  "assets": { "directory": "frontend/.open-next/assets", "binding": "ASSETS" },
+
+  // Every 30 minutes (Cloudflare's clock is UTC) the Worker texts the members who are due and sends the emails that
+  // could not go out at once. The website itself only texts between 9 am and 8 pm club time.
+  "triggers": { "crons": ["*/30 * * * *"] },
+
+  // Keep the variables you typed in the Cloudflare dashboard each time this file is published.
+  "keep_vars": true,
+
+  // Safe for a real website: never fill the database with practice data, and hide the practice sign-in button.
+  "vars": { "AUTO_SEED": "false", "DEMO_LOGIN": "false" },
+
+  // Lets you read the website's error messages in Cloudflare (Worker, then Observability).
+  "observability": { "enabled": true }
+}

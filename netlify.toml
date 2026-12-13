@@ -1,0 +1,18 @@
+# Settings for Netlify. See the README, "Putting it online on Netlify".
+#
+# Netlify reads this file from the main folder, and every path in it is counted from the main folder, even though the
+# website itself lives in the "frontend" folder. In Netlify's project settings, "Package directory" must be "frontend"
+# and "Base directory" must stay empty (Netlify fills this in by itself when it asks which site to deploy).
+#
+# Secrets (AUTH_SECRET, DATABASE_URL, DATABASE_AUTH_TOKEN, CRON_SECRET) are NOT set here: this file is uploaded to
+# GitHub, and Netlify does not pass variables from this file to the running site anyway. Type them in Netlify's
+# settings (README, step 5).
+
+[build]
+  # Runs "next build frontend" (the "build" script in the package.json of the main folder).
+  command = "npm run build"
+  # Where the finished website ends up (it is built inside the frontend folder).
+  publish = "frontend/.next"
+
+[build.environment]
+  NODE_VERSION = "22"
