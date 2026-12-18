@@ -7,6 +7,7 @@ import {
   BellRing,
   CalendarClock,
   EllipsisVertical,
+  FingerprintPattern,
   IndianRupee,
   LayoutDashboard,
   ListChecks,
@@ -26,6 +27,7 @@ import { Avatar, cn } from "./ui";
 const ICONS = {
   dashboard: LayoutDashboard,
   members: Users,
+  checkins: FingerprintPattern,
   active: UserCheck,
   expiring: CalendarClock,
   followups: ListChecks,

@@ -1,16 +1,17 @@
 import Link from "next/link";
 import Form from "next/form";
-import { Plus, Search } from "lucide-react";
+import { Plus } from "lucide-react";
 import { getContext } from "@backend/auth";
 import { MAX_SELECTION } from "@backend/group-text";
 import { loadGroups } from "@backend/groups";
+import { searchMembers } from "@backend/member-search";
 import { countStates, firstParam, loadMembers, loadTemplates } from "@backend/queries";
 import { todayStr } from "@backend/time";
 import type { MemberRow, MemberState } from "@backend/types";
-import { AutoSubmitSelect, FlashNotice } from "./client";
+import { AutoSubmitSelect, FlashNotice, SearchField } from "./client";
 import { MemberRowItem } from "./member-parts";
 import { BulkBar, SelectHeader, SelectionProvider } from "./member-select";
-import { Card, EmptyState, PageHeader, Tabs, buttonCls, cn, inputCls } from "./ui";
+import { Card, EmptyState, PageHeader, Tabs, buttonCls, cn } from "./ui";
 
 export type StatusFilter = MemberState | "all";
 export type MembersSearchParams = Record<string, string | string[] | undefined>;
@@ -80,17 +81,6 @@ function inRange(m: MemberRow, range: string) {
   return true;
 }
 
-function matches(m: MemberRow, q: string) {
-  const t = q.toLowerCase();
-  const digits = q.replace(/\D/g, "");
-  return (
-    m.name.toLowerCase().includes(t) ||
-    m.member_no.toLowerCase().includes(t) ||
-    (m.email ?? "").toLowerCase().includes(t) ||
-    (digits.length >= 3 && (m.phone ?? "").replace(/\D/g, "").includes(digits))
-  );
-}
-
 function sortMembers(list: MemberRow[], sort: Sort) {
   const byName = (a: MemberRow, b: MemberRow) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
   return [...list].sort((a, b) => {
@@ -122,25 +112,40 @@ export async function MembersView({ filter, searchParams }: { filter?: StatusFil
   const q = firstParam(searchParams.q).trim().slice(0, 80);
   const range = status === "expired" ? firstParam(searchParams.range) : "";
   const askedSort = firstParam(searchParams.sort) as Sort;
-  const sort: Sort = SORTS.includes(askedSort) ? askedSort : DEFAULT_SORT[status];
+  const pickedSort: Sort | null = SORTS.includes(askedSort) ? askedSort : null;
+  const sort: Sort = pickedSort ?? DEFAULT_SORT[status];
+  // While searching, the best match comes first, unless someone chose another order.
+  const bestMatchFirst = q !== "" && pickedSort === null;
   const page = Math.max(1, Math.floor(Number(firstParam(searchParams.page))) || 1);
 
-  const counts = countStates(all);
-  const countFor = (s: StatusFilter) => (s === "all" ? all.length : counts[s]);
+  // The search looks at everyone, so the tabs can say where the matches are (a member who has expired is not under "Active").
+  const found = q ? searchMembers(all, q, (m) => m, { cc: club.country_code }) : null;
+  const pool = found ? found.items : all;
+  const counts = countStates(pool);
+  const countFor = (s: StatusFilter) => (s === "all" ? pool.length : counts[s]);
 
-  let list = all.filter((m) => status === "all" || m.state === status);
-  if (range) list = list.filter((m) => inRange(m, range));
-  if (q) list = list.filter((m) => matches(m, q));
-  list = sortMembers(list, sort);
+  const inTab = pool.filter((m) => status === "all" || m.state === status);
+  const elsewhere = pool.length - inTab.length;
+  let list = range ? inTab.filter((m) => inRange(m, range)) : inTab;
+  if (!bestMatchFirst) list = sortMembers(list, sort);
 
   const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
   const cur = Math.min(page, pages);
   const rows = list.slice((cur - 1) * PAGE_SIZE, cur * PAGE_SIZE);
   const from = list.length ? (cur - 1) * PAGE_SIZE + 1 : 0;
 
-  const sortParam = sort === DEFAULT_SORT[status] ? "" : sort;
+  const sortParam = pickedSort ?? "";
   const pageHref = (p: number) => url(basePath, { status: statusInUrl, q, sort: sortParam, range, page: p > 1 ? String(p) : "" });
   const rangeHref = (v: string) => url(basePath, { q, sort: sortParam, range: v });
+  const clearHref = url(basePath, { status: statusInUrl });
+  const allHref = url(PATH.all, { q });
+
+  // "auto" = the usual order of this list (or, while searching, the best match first).
+  const sortOptions = [
+    { value: "auto", label: q ? "Best match" : SORT_LABEL[DEFAULT_SORT[status]] },
+    ...SORTS.filter((s) => q || s !== DEFAULT_SORT[status]).map((s) => ({ value: s, label: SORT_LABEL[s] })),
+  ];
+  const sortChoice = pickedSort && (q || pickedSort !== DEFAULT_SORT[status]) ? pickedSort : "auto";
 
   const copy = COPY[status];
 
@@ -172,27 +177,32 @@ export async function MembersView({ filter, searchParams }: { filter?: StatusFil
       <Form action={basePath} className="mb-4 flex flex-wrap gap-2">
         {statusInUrl && <input type="hidden" name="status" value={statusInUrl} />}
         {range && <input type="hidden" name="range" value={range} />}
-        <div className="relative min-w-0 flex-1 basis-56">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted" />
-          <input
-            type="search"
-            name="q"
-            defaultValue={q}
-            placeholder="Search name, member no. or phone"
-            aria-label="Search members"
-            className={cn(inputCls, "h-11 pl-10")}
-          />
-        </div>
+        <SearchField name="q" defaultValue={q} placeholder="Search name, phone or member ID" label="Search members" />
         <AutoSubmitSelect
+          key={q ? "searching" : "listing"}
           name="sort"
           label="Sort members"
-          defaultValue={sort}
-          options={SORTS.map((s) => ({ value: s, label: SORT_LABEL[s] }))}
+          defaultValue={sortChoice}
+          options={sortOptions}
         />
         <button type="submit" className={buttonCls("secondary")}>
           Search
         </button>
       </Form>
+
+      {found?.similar && pool.length > 0 && (
+        <p role="status" className="mb-4 rounded-lg bg-info-soft px-3 py-2 text-sm text-info">
+          No exact match for “{q}”. Showing the closest names.
+        </p>
+      )}
+      {q !== "" && elsewhere > 0 && list.length > 0 && (
+        <p className="mb-4 text-sm text-muted">
+          {elsewhere} more {elsewhere === 1 ? "member matches" : "members match"} in other lists.{" "}
+          <Link href={allHref} className="font-semibold text-brand">
+            Show all {pool.length}
+          </Link>
+        </p>
+      )}
 
       {status === "expired" && (
         <div className="no-scrollbar -mx-4 mb-4 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:px-0">
@@ -219,11 +229,26 @@ export async function MembersView({ filter, searchParams }: { filter?: StatusFil
       >
         <Card>
           {rows.length === 0 ? (
-            <EmptyState title={q ? "No members match your search" : "No members here yet"}>
+            <EmptyState title={q ? (status === "all" ? `No members match “${q}”` : `No one in this list matches “${q}”`) : "No members here yet"}>
               {q ? (
-                <Link href={url(basePath, { status: statusInUrl })} className="font-semibold text-brand">
-                  Clear search
-                </Link>
+                <div className="space-y-2">
+                  {elsewhere > 0 ? (
+                    <p>
+                      <Link href={allHref} className="font-semibold text-brand">
+                        Show the {elsewhere === 1 ? "1 match" : `${elsewhere} matches`} in the other lists
+                      </Link>
+                    </p>
+                  ) : (
+                    <p>
+                      Try only the first name, the last 4 digits of the phone number, or the member ID (like AE-0007).
+                    </p>
+                  )}
+                  <p>
+                    <Link href={clearHref} className="font-semibold text-brand">
+                      Clear search
+                    </Link>
+                  </p>
+                </div>
               ) : status === "all" ? (
                 "Add your first member to get started."
               ) : (

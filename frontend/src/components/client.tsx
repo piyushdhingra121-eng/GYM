@@ -12,8 +12,9 @@ import {
   type ReactNode,
 } from "react";
 import { useFormStatus } from "react-dom";
-import { Camera, MessageCircle, Phone, Upload, X } from "lucide-react";
-import { buttonCls, cn, type Size, type Variant } from "./ui";
+import { Camera, MessageCircle, Phone, Search, Upload, X } from "lucide-react";
+import { buttonCls, cn, inputCls, type Size, type Variant } from "./ui";
+import { searchMembers } from "@backend/member-search";
 import { renderTemplate, telLink, waLink } from "@backend/phone";
 import type { FormState, Template } from "@backend/types";
 
@@ -291,6 +292,69 @@ export function ActionSelect({
   );
 }
 
+/**
+ * The search box of a GET form. It always shows what the address says (so "Clear" links, the back button and the tabs
+ * never leave old words in the box), has a button to empty it, and the keyboard's Enter / Search key sends the form.
+ * Clearing a search that is showing results sends the form at once, so the full list comes back.
+ */
+export function SearchField({
+  name,
+  defaultValue,
+  placeholder,
+  label,
+}: {
+  name: string;
+  defaultValue: string;
+  placeholder: string;
+  label: string;
+}) {
+  const [value, setValue] = useState(defaultValue);
+  const [shown, setShown] = useState(defaultValue);
+  if (defaultValue !== shown) {
+    // The address changed (a link or the back button): show its words.
+    setShown(defaultValue);
+    setValue(defaultValue);
+  }
+  const box = useRef<HTMLInputElement>(null);
+  return (
+    <div className="relative min-w-0 flex-1 basis-56">
+      <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted" />
+      <input
+        ref={box}
+        type="search"
+        name={name}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        placeholder={placeholder}
+        aria-label={label}
+        autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="search"
+        className={cn(inputCls, "h-11 pl-10 pr-10 [&::-webkit-search-cancel-button]:appearance-none")}
+      />
+      {value !== "" && (
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={() => {
+            const input = box.current;
+            setValue("");
+            // The form reads the box itself, so empty it right now; React only redraws it a moment later.
+            if (input) input.value = "";
+            input?.focus();
+            if (defaultValue !== "") input?.form?.requestSubmit();
+          }}
+          className="absolute right-1.5 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-full text-muted transition hover:bg-surface-2 hover:text-text"
+        >
+          <X className="size-4" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** A <select> inside a GET form that re-submits the form as soon as it changes (sorting, filtering). */
 export function AutoSubmitSelect({
   name,
@@ -337,22 +401,19 @@ export function MemberPicker({
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
-  const t = text.trim().toLowerCase();
-  const matches = (
-    t
-      ? members.filter(
-          (m) => m.name.toLowerCase().includes(t) || m.member_no.toLowerCase().includes(t) || (m.phone ?? "").replace(/\D/g, "").includes(t.replace(/\D/g, "") || "\u0000"),
-        )
-      : members
-  ).slice(0, 8);
+  // Best match first, however the name, number or ID was typed (see backend/src/member-search.ts).
+  const matches = searchMembers(members, text, (m) => m).items.slice(0, 8);
 
   return (
     <div className="relative">
       <input type="hidden" name={name} value={picked ?? ""} readOnly />
       <input
         value={text}
-        placeholder="Search by name, member no. or phone"
+        placeholder="Search by name, phone or member ID"
         autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
         onFocus={() => setOpen(true)}
         onChange={(e) => {
           setText(e.target.value);
@@ -376,7 +437,10 @@ export function MemberPicker({
                 }}
               >
                 <span className="truncate font-medium">{m.name}</span>
-                <span className="shrink-0 text-xs text-muted">{m.member_no}</span>
+                <span className="shrink-0 text-xs text-muted">
+                  {m.member_no}
+                  {m.phone ? ` · …${m.phone.replace(/\D/g, "").slice(-4)}` : ""}
+                </span>
               </button>
             </li>
           ))}

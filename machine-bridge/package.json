@@ -1,0 +1,19 @@
+{
+  "name": "alpha-elite-machine-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Copies check-ins from the gym's fingerprint machine into the gym's online database. Runs on a computer in the gym.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "setup": "node bridge.mjs setup",
+    "find": "node bridge.mjs find",
+    "check": "node bridge.mjs check",
+    "sync": "node bridge.mjs sync"
+  },
+  "dependencies": {
+    "@libsql/client": "0.18.0"
+  }
+}

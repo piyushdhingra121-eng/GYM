@@ -20,7 +20,9 @@ database file `repwise.db` keep their original name on purpose, so existing data
 | Connected through WhatsApp or number | Green **WhatsApp** and **Call** buttons on every member row and profile |
 | Automatic text 7 days before fees are due | **Reminders** page (needs a messaging account, see below) |
 | An email to you (and/or the member) when someone joins, renews or cancels | **Settings → Automatic emails** (needs a mail account, see "Automatic emails" below) |
+| Connect the fingerprint attendance machine to the database | **Check-ins** page, a "Gym visits" card on every member, and the small `machine-bridge` program that copies the machine's check-ins into the database (see "Fingerprint machine (check-ins)" below) |
 | Select several people and add them to a WhatsApp group | Tick-boxes on the **Members** list, plus the **Groups** page, where every member gets a **Send link** button that turns into **✓ Sent** (how it works, and what WhatsApp doesn't allow, is explained below) |
+| Find a member by full name, phone number or member ID | The search box above every members list, in **Groups** and in **Add follow-up** (see "Searching for members") |
 
 Also: enquiries (leads) with "Make member", dashboard, team accounts (owner / manager / front desk),
 editable WhatsApp message templates, CSV exports, light/dark theme.
@@ -28,8 +30,8 @@ editable WhatsApp message templates, CSV exports, light/dark theme.
 ### Getting around: the three-dot menu
 
 Every staff page has a bar along the top with **one button at its right end (three dots)**, on phones and on computers
-alike, like the menu button of a browser. Tap it and the menu slides in from the right: Home, Members, Active, Weekly
-expires, Follow-ups, Expired, Enquiries, Groups and, for owners and managers, Revenue, Plans, Reminders and Settings,
+alike, like the menu button of a browser. Tap it and the menu slides in from the right: Home, Members, Check-ins, Active,
+Weekly expires, Follow-ups, Expired, Enquiries, Groups and, for owners and managers, Revenue, Plans, Reminders and Settings,
 then **Sign out**. A red dot on the button means some members' plans end this week or some follow-ups are due (the
 numbers are next to those names in the menu). The menu is part of the page already (it is only slid out of sight), so
 it opens without waiting for the server. Esc, the **X**, or a tap beside the menu closes it; so does choosing a page.
@@ -49,12 +51,74 @@ of a page covers the old one until it does, so a tap is never followed by silenc
 - **Remove:** only the owner and managers can. Front-desk accounts don't see the button, and the server refuses the request
   even if someone forges it. Open the member, scroll to the last card, **Remove member**. A confirmation lists exactly
   what will be deleted (their plans, payments, follow-ups, notes and call/WhatsApp entries, texts on record, places in
-  groups, photo) and warns you when their plan is still running or when payments will disappear from **Revenue**.
+  groups, photo, check-ins from the fingerprint machine) and warns you when their plan is still running or when payments
+  will disappear from **Revenue**. The fingerprint machine itself is never changed: remove the person there too.
   Removing is permanent (there is no undo) and all-or-nothing: if anything fails, nothing is deleted.
   The groups themselves stay, and an enquiry that became this member stays in **Enquiries** as "joined", no longer linked.
 - Removing is meant for members added by mistake or entered twice. Someone who simply stopped coming should stay: their
   history keeps the revenue numbers right, and they already show under **Expired**. If you want a copy of the money
   records before removing someone, download the CSV files first (`/api/export/payments` and `/api/export/members`).
+
+### Searching for members
+
+One search is used everywhere: the box above the **Members**, **Active**, **Weekly expires**, **Expired**, **Frozen** and
+**No plan** lists, the two search boxes on a group's page (**Add members** and **Search in this group**), and the member
+chooser in **Add follow-up**. The rules are in `backend/src/member-search.ts`. You can type:
+
+- **A name, however you remember it.** "Rahul Sharma", "sharma rahul" and "rahul sh" all find Rahul Sharma. Capital
+  letters, accents, dots and extra spaces don't matter. A middle name doesn't get in the way ("Rahul Sharma" finds
+  "Rahul Kumar Sharma"), and a surname saved as one letter is found too ("Prachi Sharma" finds "Prachi S"). A member saved
+  with a first name only ("Priya") is found by "Priya Sharma", listed below the exact matches.
+- **A phone number** the way you have it: "98765 43210", "+91 98765 43210", "098765 43210" or just the last 4 digits.
+  Their WhatsApp number is searched too.
+- **The member ID**: "AE-0007", "ae7", "0007" or just "7" all find AE-0007 first. One digit means that exact ID only, so
+  "7" doesn't bring up everyone with a 7 somewhere in their number.
+- **A mix**, such as "rahul 3210" (a name and the end of a phone number), or an email address.
+
+When nothing matches exactly it looks for names that are spelled or sound almost the same (Sarma / Sharma, Pooja / Puja,
+Sheetal / Shital, Mohd / Mohammad) and says "No exact match … Showing the closest names." On the lists, the best match comes
+first (the sort box says **Best match** while you search; pick **Name (A–Z)** or another order if you prefer).
+
+The search looks at **everyone**, whatever tab you are on, so the number on each tab shows how many matches it holds. If the
+person is in another list the page says so ("1 more member matches in other lists. Show all"). The **×** inside the box
+clears the search. On the lists you press Enter or **Search**; searching on every letter would ask the database on every
+keystroke. In **Groups** and **Add follow-up** the list narrows as you type.
+
+To check that the search still works after you change it, run `npx tsx backend/scripts/test-member-search.mjs` in the main
+folder. It uses made-up members, needs no database, and ends with "0 failed" when all is well.
+
+### Bringing in members from another gym app (CSV file)
+
+If your old gym app can export its members as a CSV file, `npm run members:import` puts them into this app, with their
+plan, dates and payments. It writes straight into the database named in `.env.local` (the one your website uses), so the
+members are on the website straight away and there is nothing to upload or deploy afterwards.
+
+- **Run it:** `npm run members:import` in the main folder. It finds the newest `members*.csv` in your Downloads folder
+  (or you drag another file into the window), says which database it is looking in, shows what it would do, and **changes
+  nothing until you type `yes`**. To only look, add `-- --dry-run`. To name the file yourself: `npm run members:import --
+  "C:\path\members.csv"`. When the database holds several gyms, add `--club "Gym name"`.
+- **What it needs:** the first line must name the columns, with at least a **Name** and a **Mobile** (or Phone) column.
+  Capital letters and order don't matter. It also understands Code / Member no, WhatsApp, Email, Gender, Address, City,
+  Package / Plan, Start date, End date, Joined, Amount / Paid, Balance / Due and Remarks / Notes. Anything else (date of
+  birth, state, trainer...) is ignored, and the preview lists it. An Excel `.xlsx` file must be saved as CSV first.
+- **Members:** the old code is kept as the member number in this gym's style (`AE-1674`). A code that is already taken, or
+  appears twice in the file, gets the next free number above the highest one. Names are tidied (stray dots and dashes
+  taken out, `PRIYA` becomes `Priya`). Phone numbers lose the country code, and a number a spreadsheet turned into `9.19E+11`
+  is refused. Rows with no usable name or phone are not added and are listed.
+- **Plans, payments, balances:** one plan is made for each package name in the file (price = what most people paid in
+  full, length from the name, for example `M3` = 3 months, otherwise from the dates). A plan you already have under the
+  same name is used as it is. Each member gets a membership with the file's start and end dates, a payment for the amount
+  paid (dated by the plan's start date and saved as cash, because such files don't say how it was paid), and, when a
+  balance is left, an open **Payment** follow-up due today. Dates that cannot be right (unreadable, an end before the
+  start, an end more than 5 years away) are not imported as a plan: the person is still added, and what the old file said
+  goes into their notes.
+- **Safe to run twice:** anyone already in the app with the same name and phone is left alone. So is anyone whose phone
+  number is already in the app under a nearly identical name (`Saif` and `Saif K`, `Pragat` and `Pargat`): that is almost
+  always the same person typed twice, and the preview lists them so you can fix them by hand if they are not. Two people
+  who share a phone but have clearly different names are both kept.
+- **All or nothing:** everything is saved in one go, so a failure leaves the database as it was. It sends no texts and no
+  emails (it does not go through the Add member screen). Everything from one import carries the same time stamp in its
+  `created_at` column, and the command prints it at the end, so it can be found again.
 
 ### How the WhatsApp / call buttons work
 
@@ -309,6 +373,63 @@ Good to know:
   slow and refusing servers, a wrong password, a refused address, the scheduled job picking them up, front-desk requests
   refused). It has not been tried with a real Gmail or Brevo account, or on Netlify or Cloudflare themselves.
 
+### Fingerprint machine (check-ins)
+
+If the gym has a fingerprint attendance machine, the **Check-ins** page shows who came in today (the latest arrival first),
+which of them have an expired, frozen or missing plan, the IDs on the machine that belong to no member, and whether the
+machine is being reached. Every member's page gets a **Gym visits** card: their machine ID, the last visit, on how many of
+the last 30 days they came, and the most recent days.
+
+**How it works.** The machine cannot talk to a website, and a website on the internet cannot reach into the gym's own
+network. So a small program, the **`machine-bridge`** folder, runs on a computer in the gym. Every 30 seconds it connects
+to the machine over the gym's network (the machine's standard "PC connection", TCP port 4370), reads the check-ins, and
+saves the new ones in the `checkins` table of the same database the website uses. It also keeps one row in `machines`
+(when it last reached the machine, why it could not, the machine's clock). The website only reads those two tables.
+
+- **It only reads.** It never changes the machine's settings, people or fingerprints, never clears its log, and never
+  locks the machine while reading. Fingerprints (the templates) are never read at all, let alone copied: only the time of each
+  check-in and the User ID and name text the machine keeps for the person go into the database.
+- **Nothing is lost** while the program, the gym computer or the internet is off: the machine keeps every check-in, and
+  the program copies the missed ones next time. Saving the same check-in twice is harmless (it is skipped).
+- **No machine ID is stored for a member.** The rule is: a member's machine ID is the number at the end of their member
+  number without leading zeros (**AE-0007 is ID 7**, AE-0142 is ID 142). When you add a person on the machine, give them
+  that ID. If two members' numbers end in the same number, the machine cannot tell them apart: their check-ins are
+  listed under "Not on your member list" with a note, and the member pages say so. Removing a member deletes the
+  check-ins under their ID too (unless another member has the same one); the machine itself is not touched.
+- **Times are the machine's own clock**, read as the gym's time. The Check-ins page warns when the machine's clock is
+  off by more than a minute and a half.
+
+**Setting it up** (about 15 minutes, once): everything is explained step by step, in plain words, in
+`machine-bridge/READ-ME-FIRST.txt`. In short: install Node.js on a Windows computer in the gym, copy the `machine-bridge`
+folder there, double-click `1-install.bat`, read the machine's IP address, port and Comm Key from its menu (M/OK, COMM.),
+double-click `2-setup.bat` (it can also search the network for the machine), `3-test.bat` (a read-only report), and
+`4-run.bat` (leave it running; the file explains how to start it with Windows). The program needs your database address and
+a key for it: make a **separate Turso token** for that computer, so it can be cancelled alone. The key is kept only in the
+file `machine-bridge/.env` on that computer, which is in `.gitignore`. A Turso token can read and write the whole
+database, so keep that computer and that file private. The two tables are created by the website's first visit or by the
+program's first run, whichever comes first; there is nothing to switch on in the website.
+
+**If the old gym program (Lyfo / GymNexa) is also reading the same machine,** close it while this one runs: some machines
+talk to one program at a time, and then this one is told the machine is busy and tries again in a minute.
+
+**Where it is in the code:** `machine-bridge/lib/zk-protocol.mjs` and `zk-client.mjs` speak the machine's protocol (the
+publicly documented ZKTeco "ZK protocol", the same one the open-source pyzk library and others use; no vendor software or
+files were copied or run), `zk-records.mjs` reads the lists the machine sends back, `sync.mjs` is the long-running job,
+`db.mjs` writes the two tables. On the website: `backend/src/checkins.ts` (the matching rule, the questions asked of the
+database), `frontend/src/app/staff/checkins/page.tsx` and the "Gym visits" card in `frontend/src/app/staff/members/[id]/page.tsx`.
+The two table definitions are in `backend/src/schema.ts` and, word for word, in `machine-bridge/lib/db.mjs`.
+
+**What has been tried:** all of it against a *pretend* machine on the same computer that speaks the protocol (several firmware
+variations of the record layouts, data handed over in pieces or in tiny odd chunks, a Comm Key needed / wrong / right, a
+machine that disappears and comes back, 20,000 saved check-ins, impossible dates, wrong clocks), the pretend machine's
+data written through the real program into a throwaway database and then read by the website's own code and pages
+(including the member page, the Remove-member screen, and every state of the status card), and the packet checksum
+against real packets copied from the protocol's public documentation. It has **not** been tried with the real machine,
+so the first `3-test.bat` on the gym computer is the real test: if it prints an error, the message says in plain words
+what to check. The Comm Key scrambling (only needed when the machine has a Comm Key set) follows the open-source pyzk
+library, but there was no real example to check it against. The program has not been run against Turso's online servers
+either: it is the same database library the website already uses, with the usual `libsql://` address.
+
 ## How the project is organised
 
 Two folders, one app: you start everything with one command from the main folder.
@@ -323,13 +444,17 @@ frontend/   the website people see (Next.js)
 backend/    everything behind the scenes
   src/        the database (db.ts, schema.ts, and db-status.ts, which says in plain words which one is in use),
               logins (auth.ts) and the sign-in lock (login-limit.ts),
+              finding members by name, phone or ID (member-search.ts),
               creating a gym (club-setup.ts, with the "this computer only" check in setup-guard.ts), a new
               password for an existing login (staff-password.ts), the membership rules and queries, reminders and
               texting, automatic emails (mailer.ts = the mail account and sending, emails.ts = settings, waiting
-              list and retries, email-text.ts = the wording), and actions/ (what happens when you press Save)
-  scripts/    the setup commands: db:token, db:check, club:create, password:reset, db:reset, and cloudflare.cjs
-              (what the Cloudflare commands under "Commands" run)
+              list and retries, email-text.ts = the wording), the fingerprint machine's check-ins (checkins.ts), and
+              actions/ (what happens when you press Save)
+  scripts/    the setup commands: db:token, db:check, club:create, password:reset, members:import, db:reset, and cloudflare.cjs
+              (what the Cloudflare commands under "Commands" run), plus test-member-search.mjs (checks the member search)
   data/       the local database file (repwise.db); not used once you switch to Turso
+machine-bridge/     the small program for the fingerprint machine; runs on a computer in the gym, NOT part of the website
+                    (see "Fingerprint machine (check-ins)"). It has its own package.json and its own .env
 netlify.toml         the build settings Netlify reads (main folder, see "Putting it online on Netlify")
 netlify/functions/   the job Netlify runs every 30 minutes to send the automatic texts (reminders.mts)
 wrangler.jsonc       the settings Cloudflare reads: the Worker's name and the 30-minute job (see "Putting it online on Cloudflare")
@@ -405,6 +530,7 @@ Run these from the main folder (the one that holds `frontend` and `backend`).
 | `npm run db:check` | Test the database the app is set up to use (local file or Turso): can it connect and save, does all-or-nothing saving work, how fast, what's in it. Changes nothing lasting and never prints the token |
 | `npm run club:create` | Create your own club and owner account (no demo data). It asks for the gym's name, your name, your email and a password (typed twice, and hidden). You can also give the details up front: `npm run club:create -- --name "My Gym" --email you@mygym.com --password "8+ characters"` (then the password is saved in your shell history). It saves everything or nothing, the same way as the **Set up your gym** form on the sign-in page, and it works from your own computer even when the app itself runs elsewhere, as long as `.env.local` points at the same database |
 | `npm run password:reset` | Give a login a new password when you can't remember it (the sign-in page has no "forgot password" button). It says which database it is looking in, finds your account (it asks which one only when there are several), asks you to type yes, then asks for the new password twice, hidden, so it never shows on screen or in the shell history. It can also change the email you sign in with (Enter keeps it). It changes only that one login and forgets its wrong tries, so the sign-in lock does not get in the way. It uses the database named in `.env.local`, the same one your website uses, so the new password works on the website straight away: nothing to upload or deploy. Anyone already signed in stays signed in until their sign-in runs out (14 days). The practice password (the one in `backend/src/demo.ts`) is refused, because it is written in the code |
+| `npm run members:import` | Bring members over from another gym app's CSV file (see "Bringing in members from another gym app"). It says which database it is looking in, shows what it would do (add `-- --dry-run` to only look), and saves nothing until you type yes. All-or-nothing, and running it again with the same file adds nobody twice. Sends no texts or emails |
 
 ## Settings (environment variables)
 

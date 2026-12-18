@@ -19,7 +19,8 @@
     "db:check": "tsx backend/scripts/db-check.ts",
     "db:token": "tsx backend/scripts/set-token.ts",
     "club:create": "tsx backend/scripts/create-club.ts",
-    "password:reset": "tsx backend/scripts/reset-password.ts"
+    "password:reset": "tsx backend/scripts/reset-password.ts",
+    "members:import": "tsx backend/scripts/import-members.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

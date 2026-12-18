@@ -5,6 +5,7 @@ import { useEffect, useOptimistic, useRef, useState, useTransition, type ReactNo
 import { Check, CircleCheck, Copy, ExternalLink, LoaderCircle, MessageCircle, Search, UserMinus, UserRoundPlus } from "lucide-react";
 import { addToGroup, removeFromGroup, sendGroupLink, setGroupInvited, setGroupJoined } from "@backend/actions/groups";
 import { inviteText, isInviteLink } from "@backend/group-text";
+import { searchMembers } from "@backend/member-search";
 import { WHATSAPP_GROUP_TEMPLATE_TEXT, fillTemplate, whatsappGroupValues } from "@backend/message-vars";
 import { normalizePhone, prettyPhone, waLink } from "@backend/phone";
 import type { LinkSendResult } from "@backend/types";
@@ -134,15 +135,10 @@ function AddMembersBody({ groupId, cc, candidates }: { groupId: number; cc: stri
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
 
-  const t = text.trim().toLowerCase();
-  const digits = t.replace(/\D/g, "");
+  const t = text.trim();
+  // Best match first, however the name, number or ID was typed (see backend/src/member-search.ts).
   const matches = t
-    ? candidates.filter(
-        (c) =>
-          c.name.toLowerCase().includes(t) ||
-          c.memberNo.toLowerCase().includes(t) ||
-          (digits !== "" && (c.phone ?? "").replace(/\D/g, "").includes(digits)),
-      )
+    ? searchMembers(candidates, t, (c) => ({ name: c.name, member_no: c.memberNo, phone: c.phone }), { cc }).items
     : candidates;
   const shown = matches.slice(0, 100);
   const allPicked = matches.length > 0 && matches.every((c) => picked.has(c.id));
@@ -187,9 +183,12 @@ function AddMembersBody({ groupId, cc, candidates }: { groupId: number; cc: stri
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Search by name, member no. or phone"
+          placeholder="Search by name, phone or member ID"
           aria-label="Search members"
           autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           className={cn(inputCls, "pl-9")}
         />
       </div>
@@ -500,15 +499,8 @@ export function GroupPanel({
     );
   }
 
-  const q = query.trim().toLowerCase();
-  const qDigits = q.replace(/\D/g, "");
-  const list = q
-    ? view.filter(
-        (r) =>
-          r.name.toLowerCase().includes(q) ||
-          r.memberNo.toLowerCase().includes(q) ||
-          (qDigits !== "" && (r.phone ?? "").replace(/\D/g, "").includes(qDigits)),
-      )
+  const list = query.trim()
+    ? searchMembers(view, query, (r) => ({ name: r.name, member_no: r.memberNo, phone: r.phone, whatsapp: r.whatsapp }), { cc }).items
     : view;
 
   /** The status and buttons under a member's name: "Send link", "Sending…", "Sent 12 Dec", "Joined". */
@@ -868,9 +860,12 @@ export function GroupPanel({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search in this group"
+              placeholder="Search by name, phone or member ID"
               aria-label="Search in this group"
               autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               className={cn(inputCls, "pl-9")}
             />
           </div>

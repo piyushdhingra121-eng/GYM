@@ -1,5 +1,6 @@
 // Shared database operations for members and memberships (plain module, used by server actions).
 import { exec, q1, tx } from "./db";
+import { machineNumberSql } from "./checkins";
 import { nowIso } from "./time";
 import { toMinor } from "./money";
 import { isDate, orNull, str } from "./actions/helpers";
@@ -74,10 +75,23 @@ export interface MemberFootprint {
   /** Automatic emails (to the member, and the gym's own copies about them). */
   emails: number;
   groups: number;
+  /** Check-ins from the fingerprint machine that belong to them alone (see ownCheckinIds). */
+  visits: number;
   photo: boolean;
 }
 
-export async function memberFootprint(memberId: number): Promise<MemberFootprint> {
+/**
+ * A SELECT (placeholders in order: member id, club id) that gives the member's machine ID, the number at the end of their
+ * member number, when no other member of the club has the same one. Check-ins under that ID are theirs and only then:
+ * with two members on one ID nobody can say whose they are. Gives no row when the member has no usable number.
+ * Used to count a member's check-ins and to delete them together with the member.
+ */
+const ownCheckinIds = `SELECT ${machineNumberSql("m.member_no")} FROM members m
+     WHERE m.id = ? AND m.club_id = ? AND ${machineNumberSql("m.member_no")} <> ''
+       AND NOT EXISTS (SELECT 1 FROM members o WHERE o.club_id = m.club_id AND o.id <> m.id
+                       AND ${machineNumberSql("o.member_no")} = ${machineNumberSql("m.member_no")})`;
+
+export async function memberFootprint(memberId: number, clubId: number): Promise<MemberFootprint> {
   const r = await q1<Record<string, number>>(
     `SELECT
        (SELECT COUNT(*) FROM memberships WHERE member_id = ?) AS plans,
@@ -88,8 +102,9 @@ export async function memberFootprint(memberId: number): Promise<MemberFootprint
        (SELECT COUNT(*) FROM reminder_log WHERE member_id = ?) AS texts,
        (SELECT COUNT(*) FROM email_log WHERE member_id = ?) AS emails,
        (SELECT COUNT(*) FROM member_group_members WHERE member_id = ?) AS groups,
+       (SELECT COUNT(*) FROM checkins WHERE club_id = ? AND device_user_id IN (${ownCheckinIds})) AS visits,
        (SELECT COUNT(*) FROM member_photos WHERE member_id = ?) AS photos`,
-    Array(9).fill(memberId),
+    [...Array(8).fill(memberId), clubId, memberId, clubId, memberId],
   );
   const n = (k: string) => Number(r?.[k] ?? 0);
   return {
@@ -101,19 +116,24 @@ export async function memberFootprint(memberId: number): Promise<MemberFootprint
     texts: n("texts"),
     emails: n("emails"),
     groups: n("groups"),
+    visits: n("visits"),
     photo: n("photos") > 0,
   };
 }
 
 /**
  * Removes a member for good, together with everything that belongs to them (plans, payments, follow-ups, notes,
- * texts and emails sent, photo, group places), all in one step: either all of it goes or none of it. An enquiry that became this
- * member stays, no longer linked. The deletes are spelled out instead of leaning on the database's cascade rules, so
- * the result doesn't depend on a setting that some connections don't have. Returns false when the club has no such member.
+ * texts and emails sent, photo, group places, fingerprint check-ins), all in one step: either all of it goes or none of it.
+ * An enquiry that became this member stays, no longer linked. The deletes are spelled out instead of leaning on the
+ * database's cascade rules, so the result doesn't depend on a setting that some connections don't have. The check-ins go
+ * only when the member is the only one with their machine ID (otherwise whose they are is unknown), and this is done
+ * before the member's own row is deleted, because it reads their number from it. The fingerprint machine itself is not
+ * touched. Returns false when the club has no such member.
  */
 export async function deleteMember(clubId: number, memberId: number): Promise<boolean> {
   if (!(await q1("SELECT 1 AS x FROM members WHERE id = ? AND club_id = ?", [memberId, clubId]))) return false;
   await tx([
+    { sql: `DELETE FROM checkins WHERE club_id = ? AND device_user_id IN (${ownCheckinIds})`, args: [clubId, memberId, clubId] },
     { sql: "DELETE FROM reminder_log WHERE member_id = ? AND club_id = ?", args: [memberId, clubId] },
     { sql: "DELETE FROM email_log WHERE member_id = ? AND club_id = ?", args: [memberId, clubId] },
     { sql: "DELETE FROM payments WHERE member_id = ? AND club_id = ?", args: [memberId, clubId] },

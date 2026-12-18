@@ -28,6 +28,7 @@ export function StaffShell({
   const main: NavItem[] = [
     { href: "/staff", label: "Home", icon: "dashboard" },
     { href: "/staff/members", label: "Members", icon: "members" },
+    { href: "/staff/checkins", label: "Check-ins", icon: "checkins" },
     { href: "/staff/active", label: "Active", icon: "active" },
     { href: "/staff/weekly-expires", label: "Weekly expires", icon: "expiring", badge: badges.expiring },
     { href: "/staff/followups", label: "Follow-ups", icon: "followups", badge: badges.followups },

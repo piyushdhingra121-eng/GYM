@@ -1,0 +1,82 @@
+ALPHA ELITE - FINGERPRINT MACHINE PROGRAM
+==========================================
+
+WHAT IT DOES
+  Your fingerprint machine remembers everyone who checks in. This small program runs on a computer in your gym and
+  copies those check-ins into your Alpha Elite database. Then the website's "Check-ins" page shows who came today,
+  which members came with an EXPIRED plan, and every member's last visit.
+
+  - It only READS from the machine. It never changes the machine's settings, people or fingerprints, and it never
+    clears anything on the machine.
+  - Fingerprints are never copied anywhere. Only the time of each check-in and the ID (and the name text) the
+    machine keeps for that person.
+  - If the internet or this computer is off for a while, nothing is lost: the machine keeps every check-in, and the
+    program copies the missed ones when it is running again.
+
+
+WHAT YOU NEED
+  1. A Windows computer in the gym that stays on while the gym is open.
+  2. The fingerprint machine joined to the SAME router as that computer, with a network cable (the network socket
+     is on the machine's back or bottom). Wi-Fi models work too if they are on the same Wi-Fi.
+  3. Node.js on that computer. It is free: go to https://nodejs.org , download the "LTS" version, install it.
+  4. Your database address and a key for it (from the Turso website - see step 4 below).
+
+
+STEPS (first time only)
+  1. Copy this whole "machine-bridge" folder to the gym computer (for example into Documents).
+
+  2. Double-click  1-install.bat  and wait until it says "Done". (It needs the internet.)
+
+  3. Look at the machine. Press M/OK, open COMM. (Communication), then Ethernet:
+        - write down the IP address (like 192.168.1.50) and the Port (usually 4370)
+     Then go back and open PC Connection (some machines call it "Comm Key"):
+        - write down the number. 0 means no key is set.
+     If you cannot find the address, 2-setup.bat can search for the machine by itself.
+
+  4. Double-click  2-setup.bat  and answer the questions:
+        - the machine's IP address (or press Enter to search), the port, the Comm Key
+        - the database address (starts with libsql://) and a database key
+          In the Turso website, open your database and make a NEW key (token) just for this computer. A separate key
+          means you can cancel it any time without breaking the website.
+          (If this folder is inside your website's project folder on YOUR computer, it finds these by itself.)
+     It tests both connections before it saves anything.
+
+  5. Double-click  3-test.bat . It reads the machine (nothing is changed) and shows:
+        - the machine's model, how many people and check-ins it holds
+        - how many people on the machine match your members
+     If anything looks wrong, take a photo of this screen and show it to the person who set up your website.
+
+  6. Double-click  4-run.bat  and leave its window open (you can minimise it). New check-ins appear on the
+     website's Check-ins page about half a minute after someone checks in.
+
+
+MAKING IT START BY ITSELF
+  Press the Windows key + R, type   shell:startup   and press Enter. A folder opens. Right-click 4-run.bat, choose
+  "Create shortcut", and move that shortcut into the folder. From then on the program starts when the computer
+  starts. Also set the computer's power settings so it never goes to sleep while the gym is open.
+
+
+HOW A PERSON ON THE MACHINE IS MATCHED TO A MEMBER
+  Every person on the machine has a User ID (a number). The app matches it with the number at the end of the
+  member number: member AE-0007 is ID 7, AE-0142 is ID 142. So when you add someone to the machine, give them the
+  ID that equals the number at the end of their member number.
+  3-test.bat tells you how many people already match, and lists the ones that do not.
+
+
+IF SOMETHING GOES WRONG
+  "Could not reach the machine"     The machine is off, its cable is out, this computer is on another network, or
+                                    the address changed. Check the IP address on the machine again.
+  "asks for its Comm Key"           Type the Comm Key number in 2-setup.bat.
+  "port is closed"                  The address belongs to something else, or the machine uses another port.
+  "did not accept the key"          The database key was cancelled or changed. Make a new one in Turso and run
+                                    2-setup.bat again.
+  "would not hand over its list"    Another program (for example your old gym software) may be talking to the machine
+                                    at the same moment. Close that program, then wait a minute.
+  Check-ins show the wrong time     The machine's own clock is wrong. Set it on the machine (menu: Date/Time).
+  Everything stops at night         The computer went to sleep. Change its power settings.
+
+
+SAFETY
+  - The ".env" file (made by 2-setup.bat) contains the database key. Never upload it to GitHub, never send it.
+  - Everything the program writes is two small tables in your own database ("checkins" and "machines").
+    It does not touch members, plans or payments.

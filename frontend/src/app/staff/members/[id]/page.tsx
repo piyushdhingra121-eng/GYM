@@ -3,9 +3,10 @@ import { notFound } from "next/navigation";
 import { MessageCircle, Pencil, Phone, Plus, RefreshCw, Snowflake, StickyNote, Trash2 } from "lucide-react";
 import { getContext } from "@backend/auth";
 import { q, q1 } from "@backend/db";
+import { dayWord, fmtClock, machineNumberOf, memberVisits } from "@backend/checkins";
 import { groupsOfMember } from "@backend/groups";
 import { memberFootprint } from "@backend/membership-ops";
-import { addDaysStr, diffDays, fmtDate, fmtShort, fmtStamp, todayStr } from "@backend/time";
+import { addDaysStr, diffDays, fmtDate, fmtDay, fmtShort, fmtStamp, todayStr } from "@backend/time";
 import { loadMembers, loadPlans, loadTemplates, templateVars } from "@backend/queries";
 import { fmtMoney } from "@backend/money";
 import { prettyPhone } from "@backend/phone";
@@ -90,7 +91,7 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
   // Everything is asked for in one go, the club's member list included: the database can be far away, and every
   // separate round of questions costs a full trip there and back. Nothing below is used before the member is found
   // to belong to this club (otherwise: "not found"), so asking early shows nothing to anyone.
-  const [members, details, memberships, payments, followups, log, templates, plans, lastReminder, memberGroups, footprint] = await Promise.all([
+  const [members, details, memberships, payments, followups, log, templates, plans, lastReminder, memberGroups, footprint, visits] = await Promise.all([
     loadMembers(club.id, today),
     q<MemberDetails>("SELECT gender, address, notes, reminders_off FROM members WHERE id = ? AND club_id = ?", [memberId, club.id]),
     q<MsRecord>(
@@ -121,7 +122,8 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
       [memberId, club.id],
     ),
     groupsOfMember(club.id, memberId),
-    canRemove ? memberFootprint(memberId) : Promise.resolve(null),
+    canRemove ? memberFootprint(memberId, club.id) : Promise.resolve(null),
+    memberVisits(club.id, memberId, today),
   ]);
 
   const m = members.find((x) => x.id === memberId);
@@ -163,8 +165,15 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
     if (footprint.texts) gone.push(`${plural(footprint.texts, "automatic renewal text")} on record`);
     if (footprint.emails) gone.push(`${plural(footprint.emails, "automatic email")} on record`);
     if (footprint.groups) gone.push(`their place in ${plural(footprint.groups, "group")}`);
+    if (footprint.visits) gone.push(`their ${plural(footprint.visits, "check-in")} from the fingerprint machine`);
     if (footprint.photo) gone.push("their photo");
   }
+  // The fingerprint machine keeps its own list of people; the website never changes it.
+  const machineNo = machineNumberOf(m.member_no);
+  const sharesMachineNo = machineNo != null && members.some((x) => x.id !== m.id && machineNumberOf(x.member_no) === machineNo);
+  const lastVisit = visits.lastAt;
+  const lastWord = lastVisit ? dayWord(lastVisit.slice(0, 10), today) : "";
+  const lastVisitText = lastVisit ? `${lastWord.charAt(0).toUpperCase()}${lastWord.slice(1)}, ${fmtClock(lastVisit)}` : "";
   const planWarning =
     cur && m.state === "frozen"
       ? "Their plan is frozen, not finished."
@@ -439,6 +448,53 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
           </Card>
 
           <Card>
+            <CardHeader title="Gym visits" subtitle="From the fingerprint machine" />
+            <div className="p-4 text-sm sm:p-5">
+              {machineNo == null ? (
+                <p className="text-muted">This member number does not end in a number, so the fingerprint machine cannot be linked to them.</p>
+              ) : sharesMachineNo ? (
+                <p className="text-muted">
+                  Another member has the same machine ID ({machineNo}), so their visits cannot be told apart. Give each member a number that ends
+                  differently.
+                </p>
+              ) : (
+                <>
+                  <p className="text-muted">
+                    Machine ID: <strong className="text-text">{machineNo}</strong>. Save their finger on the machine under this ID.
+                  </p>
+                  {lastVisit == null ? (
+                    <p className="mt-3 text-muted">No check-ins yet.</p>
+                  ) : (
+                    <>
+                      <dl className="mt-3 space-y-3">
+                        <div>
+                          <dt className="text-xs font-medium text-muted">Last visit</dt>
+                          <dd className="mt-0.5 font-medium">{lastVisitText}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs font-medium text-muted">Came on</dt>
+                          <dd className="mt-0.5">{plural(visits.days30, "day")} of the last 30</dd>
+                        </div>
+                      </dl>
+                      <ul className="mt-3 divide-y divide-border">
+                        {visits.recent.map((v) => (
+                          <li key={v.day} className="flex items-center justify-between gap-3 py-2">
+                            <span>{fmtDay(v.day)}</span>
+                            <span className="text-muted">
+                              {fmtClock(v.first)}
+                              {v.count > 1 ? ` · ${plural(v.count, "check-in")}` : ""}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </Card>
+
+          <Card>
             <CardHeader title="Plan history" />
             {memberships.length === 0 ? (
               <EmptyState title="No plans yet" />
@@ -542,6 +598,12 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
                       {footprint.payments > 0 && (
                         <p className="rounded-lg bg-warning-soft px-3 py-2 text-warning">
                           Their payments also leave the Revenue pages, so past months will show less money.
+                        </p>
+                      )}
+                      {footprint.visits > 0 && (
+                        <p className="rounded-lg bg-info-soft px-3 py-2 text-info">
+                          The fingerprint machine itself is not changed. Remove them from it too, or they will keep showing up on the Check-ins page as an
+                          unknown ID.
                         </p>
                       )}
                       <p className="font-medium">There is no undo.</p>

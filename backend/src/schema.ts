@@ -264,4 +264,42 @@ CREATE TABLE IF NOT EXISTS login_failures (
 CREATE INDEX IF NOT EXISTS idx_lf_email ON login_failures(email, at);
 CREATE INDEX IF NOT EXISTS idx_lf_ip ON login_failures(ip, at);
 CREATE INDEX IF NOT EXISTS idx_lf_at ON login_failures(at);
+
+-- The fingerprint machine (see the machine-bridge folder). A small program on a computer in the gym copies each check-in from
+-- the machine into checkins, and notes in machines that the machine was reached. The program creates these two tables itself
+-- if it runs first (machine-bridge/lib/db.mjs holds the very same statements); the website only reads them.
+-- device_user_id = the User ID on the machine without leading zeros ("0007" is "7"). It belongs to the member whose number ends
+-- in the same digits (AE-0007), see backend/src/checkins.ts.
+-- checked_at = the machine's own clock, 'YYYY-MM-DD HH:MM:SS', read as club time. checked_on = its date part.
+-- direction = the machine's code for in/out (0 = in, 1 = out). method = how the person was recognised (1 = fingerprint,
+-- 0 = password, 2 = card, 15 = face). Fingerprint data itself is never stored here.
+CREATE TABLE IF NOT EXISTS checkins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  club_id INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  device_user_id TEXT NOT NULL,
+  machine_name TEXT,
+  checked_at TEXT NOT NULL,
+  checked_on TEXT NOT NULL,
+  direction INTEGER,
+  method INTEGER,
+  created_at TEXT NOT NULL,
+  UNIQUE (club_id, device_user_id, checked_at)
+);
+CREATE INDEX IF NOT EXISTS idx_checkins_day ON checkins(club_id, checked_on);
+
+CREATE TABLE IF NOT EXISTS machines (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  club_id INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  serial TEXT NOT NULL,
+  name TEXT,
+  firmware TEXT,
+  last_seen_at TEXT,
+  last_synced_at TEXT,
+  last_error TEXT,
+  last_error_at TEXT,
+  punches_on_machine INTEGER,
+  users_on_machine INTEGER,
+  clock_diff_seconds INTEGER,
+  UNIQUE (club_id, serial)
+);
 `;
