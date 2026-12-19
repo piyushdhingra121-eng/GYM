@@ -302,4 +302,45 @@ CREATE TABLE IF NOT EXISTS machines (
   clock_diff_seconds INTEGER,
   UNIQUE (club_id, serial)
 );
+
+-- Stopping members whose plan has expired at the fingerprint machine (backend/src/machine-access.ts, machine-bridge/lib/access.mjs).
+-- Also created by the machine program if it runs first (machine-bridge/lib/db.mjs holds the very same statements).
+-- machine_settings: one row per club. stop_expired is the website's switch (Settings, "Fingerprint machine"); the website writes
+-- only that column and updated_at. The program writes the other columns: when it last looked at the rules (access_checked_at), what
+-- went wrong (access_error, access_error_at), how many people it has switched off on the machine right now (stopped_now), and
+-- the result of the one-person test (5-try-one-person.bat): verified_serial = the serial number of the machine that really refused
+-- a switched-off person (the program switches nobody off before that), verified_at = when.
+CREATE TABLE IF NOT EXISTS machine_settings (
+  club_id INTEGER PRIMARY KEY REFERENCES clubs(id) ON DELETE CASCADE,
+  stop_expired INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  access_checked_at TEXT,
+  access_error TEXT,
+  access_error_at TEXT,
+  stopped_now INTEGER,
+  verified_at TEXT,
+  verified_serial TEXT
+);
+
+-- machine_allowed: staff let this member in although their plan has expired. until_date = the last day, 'YYYY-MM-DD', counted in
+-- (it ends when that day is over; 9999-12-31 = until they renew). plan_end = the end date of the expired plan this was given for:
+-- it counts only while that is still the member's current plan end, so renewing or editing the plan cancels it by itself.
+-- The row is removed by "Stop allowing", or when the member is removed.
+CREATE TABLE IF NOT EXISTS machine_allowed (
+  member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+  club_id INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  plan_end TEXT NOT NULL,
+  until_date TEXT NOT NULL,
+  allowed_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- machine_stopped: the machine IDs (device_user_id, as in checkins) that the program switched off itself. Only these are ever
+-- switched on again by the program; a person somebody switched off by hand at the machine stays as they are.
+CREATE TABLE IF NOT EXISTS machine_stopped (
+  club_id INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  device_user_id TEXT NOT NULL,
+  stopped_at TEXT NOT NULL,
+  PRIMARY KEY (club_id, device_user_id)
+);
 `;

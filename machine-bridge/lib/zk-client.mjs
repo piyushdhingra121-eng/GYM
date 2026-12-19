@@ -1,5 +1,6 @@
-// Talking to the machine over the network (TCP). Everything here only READS: it never changes the machine's settings,
-// people or check-ins, and it never clears anything. One ZkClient = one visit to the machine: connect, ask, close.
+// Talking to the machine over the network (TCP). Everything here only READS, with ONE exception: writeUser() (below) saves
+// a person's record, and access.mjs uses it only to flip that person's on/off switch. Nothing here changes the machine's
+// settings or check-ins, and nothing clears anything. One ZkClient = one visit to the machine: connect, ask, close.
 import net from "node:net";
 import {
   CMD,
@@ -268,6 +269,25 @@ export class ZkClient {
     if (count === 0) return [];
     const raw = await this.#readBuffered(CMD.GET_USERS, 5, 0);
     return parseUsers(raw, count);
+  }
+
+  /**
+   * The ONLY thing in this file that changes the machine: saves one person's record (the machine replaces the record
+   * that has the same internal number). Callers pass a record exactly as users() read it (`person.rec`), with nothing
+   * changed but the on/off bit made by recordWithSwitch(), so the name, ID, card, password and fingerprints stay as they were.
+   */
+  async writeUser(rec) {
+    if (!Buffer.isBuffer(rec) || (rec.length !== 28 && rec.length !== 72)) {
+      throw new MachineError("layout", "A person's record has a size this program does not know, so nothing was written.");
+    }
+    const answer = await this.#ask(CMD.USER_WRQ, rec);
+    if (!isOkCode(answer.code)) throw new MachineError("no", `The machine did not accept the change to a person (${codeName(answer.code)}).`);
+  }
+
+  /** Tells the machine to reload its list of people after changes (without it a change may not count until the machine restarts). */
+  async refresh() {
+    const answer = await this.#ask(CMD.REFRESH_DATA);
+    if (!isOkCode(answer.code)) throw new MachineError("no", `The machine did not accept the refresh after the change (${codeName(answer.code)}).`);
   }
 
   /** Every check-in the machine has kept, oldest first (the order the machine keeps them in). */

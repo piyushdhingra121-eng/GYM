@@ -142,6 +142,7 @@ export async function deleteMember(clubId: number, memberId: number): Promise<bo
     { sql: "DELETE FROM contact_log WHERE member_id = ? AND club_id = ?", args: [memberId, clubId] },
     { sql: "DELETE FROM member_group_members WHERE member_id = ?", args: [memberId] },
     { sql: "DELETE FROM member_photos WHERE member_id = ?", args: [memberId] },
+    { sql: "DELETE FROM machine_allowed WHERE member_id = ?", args: [memberId] },
     { sql: "UPDATE leads SET member_id = NULL WHERE member_id = ? AND club_id = ?", args: [memberId, clubId] },
     { sql: "DELETE FROM members WHERE id = ? AND club_id = ?", args: [memberId, clubId] },
   ]);

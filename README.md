@@ -21,6 +21,7 @@ database file `repwise.db` keep their original name on purpose, so existing data
 | Automatic text 7 days before fees are due | **Reminders** page (needs a messaging account, see below) |
 | An email to you (and/or the member) when someone joins, renews or cancels | **Settings → Automatic emails** (needs a mail account, see "Automatic emails" below) |
 | Connect the fingerprint attendance machine to the database | **Check-ins** page, a "Gym visits" card on every member, and the small `machine-bridge` program that copies the machine's check-ins into the database (see "Fingerprint machine (check-ins)" below) |
+| The fingerprint machine stops members whose plan has expired, with a choice to let one person in anyway | **Settings → Fingerprint machine** (the switch, off until you turn it on), a **Fingerprint entry** card on every member (**Let them in anyway**), and the same `machine-bridge` program (see "Stopping expired members at the machine" below) |
 | Select several people and add them to a WhatsApp group | Tick-boxes on the **Members** list, plus the **Groups** page, where every member gets a **Send link** button that turns into **✓ Sent** (how it works, and what WhatsApp doesn't allow, is explained below) |
 | Find a member by full name, phone number or member ID | The search box above every members list, in **Groups** and in **Add follow-up** (see "Searching for members") |
 
@@ -52,7 +53,7 @@ of a page covers the old one until it does, so a tap is never followed by silenc
   even if someone forges it. Open the member, scroll to the last card, **Remove member**. A confirmation lists exactly
   what will be deleted (their plans, payments, follow-ups, notes and call/WhatsApp entries, texts on record, places in
   groups, photo, check-ins from the fingerprint machine) and warns you when their plan is still running or when payments
-  will disappear from **Revenue**. The fingerprint machine itself is never changed: remove the person there too.
+  will disappear from **Revenue**. Removing a member does not remove the person from the fingerprint machine: remove them there too.
   Removing is permanent (there is no undo) and all-or-nothing: if anything fails, nothing is deleted.
   The groups themselves stay, and an enquiry that became this member stays in **Enquiries** as "joined", no longer linked.
 - Removing is meant for members added by mistake or entered twice. Someone who simply stopped coming should stay: their
@@ -386,9 +387,10 @@ to the machine over the gym's network (the machine's standard "PC connection", T
 saves the new ones in the `checkins` table of the same database the website uses. It also keeps one row in `machines`
 (when it last reached the machine, why it could not, the machine's clock). The website only reads those two tables.
 
-- **It only reads.** It never changes the machine's settings, people or fingerprints, never clears its log, and never
-  locks the machine while reading. Fingerprints (the templates) are never read at all, let alone copied: only the time of each
-  check-in and the User ID and name text the machine keeps for the person go into the database.
+- **By default it only reads.** Unless you turn on "Stop members whose plan has expired" (see the next part), it never
+  changes the machine's settings, people or fingerprints, never clears its log, and never locks the machine while reading.
+  Fingerprints (the templates) are never read at all, let alone copied: only the time of each check-in and the User ID and
+  name text the machine keeps for the person go into the database.
 - **Nothing is lost** while the program, the gym computer or the internet is off: the machine keeps every check-in, and
   the program copies the missed ones next time. Saving the same check-in twice is harmless (it is skipped).
 - **No machine ID is stored for a member.** The rule is: a member's machine ID is the number at the end of their member
@@ -406,18 +408,65 @@ double-click `2-setup.bat` (it can also search the network for the machine), `3-
 `4-run.bat` (leave it running; the file explains how to start it with Windows). The program needs your database address and
 a key for it: make a **separate Turso token** for that computer, so it can be cancelled alone. The key is kept only in the
 file `machine-bridge/.env` on that computer, which is in `.gitignore`. A Turso token can read and write the whole
-database, so keep that computer and that file private. The two tables are created by the website's first visit or by the
-program's first run, whichever comes first; there is nothing to switch on in the website.
+database, so keep that computer and that file private. The tables (`checkins` and `machines`, and the three for stopping
+expired members described below) are created by the website's first visit or by the program's first run, whichever comes
+first. Reading check-ins needs nothing to be switched on in the website.
 
-**If the old gym program (Lyfo / GymNexa) is also reading the same machine,** close it while this one runs: some machines
-talk to one program at a time, and then this one is told the machine is busy and tries again in a minute.
+**If the old gym program (Lyfo / GymNexa) is also reading the same machine,** close it while this one runs. There are two
+reasons. Some machines talk to one program at a time (then this one is told the machine is busy and tries again in a
+minute). And, as far as reading Lyfo's own program file shows (nothing of it was run or copied), Lyfo's `LyfoClient.exe` and
+its small `easyreg.exe` ("Lyfo Easy") tool copy the check-ins off the machine every time they connect and then **clear the
+machine's saved check-ins**, so anything this program had not copied yet would be lost to it.
+
+#### Stopping expired members at the machine
+
+**Settings → Fingerprint machine → "Stop members whose plan has expired"** (owner and managers; **off** until you turn it
+on). With it on, the machine program switches every member whose plan has expired **off** on the machine, so the machine
+refuses their finger, and switches them **on** again the moment they renew. A member's page has a **Fingerprint entry** card
+that says what the machine does for that person and, for an expired member, offers **Let them in anyway** (today only, 3, 7,
+14 or 30 days, or until they renew) and, later, **Stop letting them in**. Everybody on the team can use those two buttons.
+
+How it works, and what protects the machine:
+
+- **"Expired" is the website's own state** (`deriveState` in `backend/src/queries.ts`): the plan's last day is before today and
+  the plan is not frozen. A plan that ends today still works today. The program does the same calculation
+  (`planKind` in `machine-bridge/lib/access.mjs`), and a test checks that the two always agree.
+- **What is changed on the machine:** bit 0 of the permission byte of one person's record (the ZK protocol's "user disabled"
+  flag; the other bits are the person's level). The program reads the record, flips that one bit and writes the same record
+  back, one person at a time. Fingerprints are never read or written and nobody is deleted.
+- **Nobody is switched off before a test has passed.** `5-try-one-person.bat` switches ONE person off, asks you to try
+  their finger (the machine must refuse it), switches them on again and asks you to try once more. The result is saved
+  for that machine's serial number (`machine_settings.verified_serial`). Until then the website says "Not tested on your
+  machine yet" and nothing is switched off; switching people **on** is always allowed. This is the real proof that the
+  machine obeys the flag: see "What has been tried" below.
+- **Who is touched:** only common users (never an administrator or an enroller), only members whose machine ID belongs to
+  exactly one member, never a frozen member or one with no plan. Only people this program switched off itself
+  (`machine_stopped`) are ever switched on again by it: somebody switched off by hand at the machine stays as they are.
+- **Let in anyway** (`machine_allowed`) belongs to the plan it was given for (`plan_end`) and ends after its last day
+  (`until_date`; `9999-12-31` means "until they renew"). Renewing or editing the plan ends it by itself.
+- **Checked after every change.** The program asks the machine for its people again and compares every record. If anything
+  is not as intended it puts the original records back, tells the website, and leaves the machine alone for 5 minutes. At
+  most 100 people are changed per visit, and nothing is changed when this computer's clock is more than 3 hours away from
+  the database's clock. When the switch is turned on, the list of people kept from before is read again first.
+- **Ways out:** turn the switch off in Settings (everybody the program switched off is switched on again within a minute);
+  double-click `6-let-everyone-in.bat` (does that at once, and also works when the website cannot be reached, by writing
+  `MACHINE_STOP_EXPIRED=off` into the gym computer's `.env`); or write that line in `.env` yourself (this computer then never
+  changes the machine, whatever the website says).
+- **It only works while `4-run.bat` is running** on the gym computer. The website warns when the program has not reported
+  for ten minutes, on the member's card and in Settings. **Settings** also shows, before you turn it on, how many expired
+  members would be stopped, and `3-test.bat` shows the same from the machine's side (it changes nothing).
 
 **Where it is in the code:** `machine-bridge/lib/zk-protocol.mjs` and `zk-client.mjs` speak the machine's protocol (the
 publicly documented ZKTeco "ZK protocol", the same one the open-source pyzk library and others use; no vendor software or
-files were copied or run), `zk-records.mjs` reads the lists the machine sends back, `sync.mjs` is the long-running job,
-`db.mjs` writes the two tables. On the website: `backend/src/checkins.ts` (the matching rule, the questions asked of the
-database), `frontend/src/app/staff/checkins/page.tsx` and the "Gym visits" card in `frontend/src/app/staff/members/[id]/page.tsx`.
-The two table definitions are in `backend/src/schema.ts` and, word for word, in `machine-bridge/lib/db.mjs`.
+files were copied or run), `zk-records.mjs` reads the lists the machine sends back (and flips the one bit), `sync.mjs` is the
+long-running job, `db.mjs` writes the tables. For stopping expired members: `access.mjs` (the decision, a pure function),
+`access-run.mjs` (the talking and the safety checks), `access-tools.mjs` (`5-try-one-person.bat` and `6-let-everyone-in.bat`).
+On the website: `backend/src/checkins.ts` (the matching rule, the questions asked of the database),
+`frontend/src/app/staff/checkins/page.tsx` and the "Gym visits" card in `frontend/src/app/staff/members/[id]/page.tsx`;
+`backend/src/machine-access.ts` and `backend/src/actions/machine.ts` (the rules, the actions), and the "Fingerprint entry"
+card (`frontend/src/components/machine-entry.tsx`, `machine-parts.tsx`). The table definitions (`checkins`, `machines`,
+`machine_settings`, `machine_allowed`, `machine_stopped`) are in `backend/src/schema.ts` and, word for word, in
+`machine-bridge/lib/db.mjs`.
 
 **What has been tried:** all of it against a *pretend* machine on the same computer that speaks the protocol (several firmware
 variations of the record layouts, data handed over in pieces or in tiny odd chunks, a Comm Key needed / wrong / right, a
@@ -429,6 +478,27 @@ so the first `3-test.bat` on the gym computer is the real test: if it prints an 
 what to check. The Comm Key scrambling (only needed when the machine has a Comm Key set) follows the open-source pyzk
 library, but there was no real example to check it against. The program has not been run against Turso's online servers
 either: it is the same database library the website already uses, with the usual `libsql://` address.
+
+**What has been tried for stopping expired members:** `npx tsx backend/scripts/test-machine-access.mjs` (run it in the main
+folder; 66 checks, a few seconds, throwaway database file and pretend machine only, never your real database or machine).
+The pretend machine (`backend/scripts/fake-zk-machine.mjs`) speaks the protocol in both record layouts and can misbehave:
+refuse a change, say OK and ignore it, damage the record it was given, switch somebody else as well, refuse the refresh,
+hang up half way. The checks cover every one of those, who is and is not touched (administrators, people switched off by
+hand, frozen members, shared IDs), renewals, "let in anyway" for the day, the plan and the end date, the switch turned off,
+the kill switch, a wrong clock, more than 100 people, both tools (including interruptions), the website's wording for every
+situation, and that the website and the program calculate "expired" and "let in" the same way. To see that these checks would
+notice a mistake, 18 deliberate mistakes were put into a copy of the program one at a time (wrong byte flipped, switching on
+people it did not switch off, skipping the test gate, and so on): every one made at least one check fail. The website half
+was also clicked through in a browser on a practice copy (switch, "Let them in anyway", "Stop letting them in", a renewal,
+the Check-ins list, phone and computer widths) while the real program loop ran against the pretend machine and the same
+practice database: the one-person test, 31 expired members switched off, one let in and stopped again, one renewed and
+switched on, and the panic button, all as described. **It has not been tried on the real machine.** Whether an Identix
+machine refuses a person whose "disabled" bit is set is exactly what `5-try-one-person.bat` finds out, before anybody is
+switched off. Also only the real machine can show whether it hands over its list of people complete: the program writes back
+exactly what it read, so a machine that hid something (a password PIN, for example) when handing over the list would lose it
+for the people who are switched off or on again. The one-person test is the place to notice that: after it, check on the
+machine that the person you chose still works as before. It has also not been run on the gym computer, on Netlify or
+Cloudflare, or against Turso.
 
 ## How the project is organised
 
@@ -448,13 +518,15 @@ backend/    everything behind the scenes
               creating a gym (club-setup.ts, with the "this computer only" check in setup-guard.ts), a new
               password for an existing login (staff-password.ts), the membership rules and queries, reminders and
               texting, automatic emails (mailer.ts = the mail account and sending, emails.ts = settings, waiting
-              list and retries, email-text.ts = the wording), the fingerprint machine's check-ins (checkins.ts), and
-              actions/ (what happens when you press Save)
+              list and retries, email-text.ts = the wording), the fingerprint machine's check-ins (checkins.ts) and
+              stopping expired members (machine-access.ts), and actions/ (what happens when you press Save)
   scripts/    the setup commands: db:token, db:check, club:create, password:reset, members:import, db:reset, and cloudflare.cjs
               (what the Cloudflare commands under "Commands" run), plus test-member-search.mjs (checks the member search)
+              and test-machine-access.mjs with fake-zk-machine.mjs, the pretend fingerprint machine (checks stopping expired members)
   data/       the local database file (repwise.db); not used once you switch to Turso
 machine-bridge/     the small program for the fingerprint machine; runs on a computer in the gym, NOT part of the website
-                    (see "Fingerprint machine (check-ins)"). It has its own package.json and its own .env
+                    (see "Fingerprint machine (check-ins)" and "Stopping expired members at the machine"). It has its own
+                    package.json and its own .env
 netlify.toml         the build settings Netlify reads (main folder, see "Putting it online on Netlify")
 netlify/functions/   the job Netlify runs every 30 minutes to send the automatic texts (reminders.mts)
 wrangler.jsonc       the settings Cloudflare reads: the Worker's name and the 30-minute job (see "Putting it online on Cloudflare")

@@ -5,6 +5,7 @@ import { getContext } from "@backend/auth";
 import { q, q1 } from "@backend/db";
 import { dayWord, fmtClock, machineNumberOf, memberVisits } from "@backend/checkins";
 import { groupsOfMember } from "@backend/groups";
+import { allowedNow, entryKind, loadMemberEntryFacts } from "@backend/machine-access";
 import { memberFootprint } from "@backend/membership-ops";
 import { addDaysStr, diffDays, fmtDate, fmtDay, fmtShort, fmtStamp, todayStr } from "@backend/time";
 import { loadMembers, loadPlans, loadTemplates, templateVars } from "@backend/queries";
@@ -15,6 +16,7 @@ import { cancelMembership, freezeMembership, saveMembership, unfreezeMembership 
 import { addNote, removeMember } from "@backend/actions/members";
 import { setMemberReminders } from "@backend/actions/reminders";
 import { ActionForm, CloseDialogButton, ConfirmButton, ContactActions, DialogButton, SubmitButton } from "@/components/client";
+import { MachineEntryCard } from "@/components/machine-entry";
 import { MembershipForm, type MembershipInitial } from "@/components/membership-form";
 import { expiryInfo, templateKeyFor } from "@/components/member-parts";
 import { AddFollowupButton, DoneButton, FOLLOWUP_REASONS } from "@/components/followup-parts";
@@ -91,7 +93,7 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
   // Everything is asked for in one go, the club's member list included: the database can be far away, and every
   // separate round of questions costs a full trip there and back. Nothing below is used before the member is found
   // to belong to this club (otherwise: "not found"), so asking early shows nothing to anyone.
-  const [members, details, memberships, payments, followups, log, templates, plans, lastReminder, memberGroups, footprint, visits] = await Promise.all([
+  const [members, details, memberships, payments, followups, log, templates, plans, lastReminder, memberGroups, footprint, visits, entry] = await Promise.all([
     loadMembers(club.id, today),
     q<MemberDetails>("SELECT gender, address, notes, reminders_off FROM members WHERE id = ? AND club_id = ?", [memberId, club.id]),
     q<MsRecord>(
@@ -124,6 +126,7 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
     groupsOfMember(club.id, memberId),
     canRemove ? memberFootprint(memberId, club.id) : Promise.resolve(null),
     memberVisits(club.id, memberId, today),
+    loadMemberEntryFacts(club.id, memberId),
   ]);
 
   const m = members.find((x) => x.id === memberId);
@@ -171,6 +174,18 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
   // The fingerprint machine keeps its own list of people; the website never changes it.
   const machineNo = machineNumberOf(m.member_no);
   const sharesMachineNo = machineNo != null && members.some((x) => x.id !== m.id && machineNumberOf(x.member_no) === machineNo);
+  // Does the machine accept them? (Only the machine program changes the machine; this is what it has been told to do.)
+  const letIn = allowedNow(entry.allow, m.end_date, today);
+  const entryState = entryKind({
+    stopExpired: entry.rules.stopExpired,
+    state: m.state,
+    memberNo: m.member_no,
+    shared: sharesMachineNo,
+    allowed: letIn,
+    stoppedOnMachine: entry.stoppedOnMachine,
+  });
+  // Always worth showing to an expired member (that is who it is for); for everybody else only once the rule is on.
+  const showEntry = m.state === "expired" || entry.rules.stopExpired || entry.stoppedOnMachine;
   const lastVisit = visits.lastAt;
   const lastWord = lastVisit ? dayWord(lastVisit.slice(0, 10), today) : "";
   const lastVisitText = lastVisit ? `${lastWord.charAt(0).toUpperCase()}${lastWord.slice(1)}, ${fmtClock(lastVisit)}` : "";
@@ -446,6 +461,19 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
               )}
             </div>
           </Card>
+
+          {showEntry && (
+            <MachineEntryCard
+              memberId={m.id}
+              kind={entryState}
+              machineNo={machineNo}
+              planEnd={m.end_date}
+              expired={m.state === "expired"}
+              allow={letIn && entry.allow ? entry.allow : null}
+              rules={entry.rules}
+              canSeeSettings={canRemove}
+            />
+          )}
 
           <Card>
             <CardHeader title="Gym visits" subtitle="From the fingerprint machine" />

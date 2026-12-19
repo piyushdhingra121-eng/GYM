@@ -1,8 +1,9 @@
-// The gym's online database (Turso), the same one the website uses. The program adds two small tables of its own
-// (check-ins and machines) and otherwise only reads. It never touches members, plans or payments.
+// The gym's online database (Turso), the same one the website uses. The program adds a few small tables of its own
+// (check-ins, machines and the three "expired members" tables) and otherwise only reads. It never touches members,
+// plans or payments.
 import { createClient } from "@libsql/client";
 
-// These must stay the same as the two tables at the end of backend/src/schema.ts: whichever runs first creates them.
+// These must stay the same as the tables at the end of backend/src/schema.ts: whichever runs first creates them.
 export const TABLE_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS checkins (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -31,6 +32,31 @@ export const TABLE_STATEMENTS = [
   users_on_machine INTEGER,
   clock_diff_seconds INTEGER,
   UNIQUE (club_id, serial)
+)`,
+  `CREATE TABLE IF NOT EXISTS machine_settings (
+  club_id INTEGER PRIMARY KEY REFERENCES clubs(id) ON DELETE CASCADE,
+  stop_expired INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  access_checked_at TEXT,
+  access_error TEXT,
+  access_error_at TEXT,
+  stopped_now INTEGER,
+  verified_at TEXT,
+  verified_serial TEXT
+)`,
+  `CREATE TABLE IF NOT EXISTS machine_allowed (
+  member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+  club_id INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  plan_end TEXT NOT NULL,
+  until_date TEXT NOT NULL,
+  allowed_by TEXT,
+  created_at TEXT NOT NULL
+)`,
+  `CREATE TABLE IF NOT EXISTS machine_stopped (
+  club_id INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  device_user_id TEXT NOT NULL,
+  stopped_at TEXT NOT NULL,
+  PRIMARY KEY (club_id, device_user_id)
 )`,
 ];
 
@@ -150,4 +176,125 @@ export async function saveMachineError(db, clubId, serial, message) {
     sql: "UPDATE machines SET last_error = ?, last_error_at = ? WHERE club_id = ? AND serial = ?",
     args: [String(message).slice(0, 300), new Date().toISOString(), clubId, serial],
   });
+}
+
+// ---- Expired members at the machine ------------------------------------------------------------------------------
+
+const missingTable = (err) => /no such table/i.test(String(err && err.message ? err.message : err));
+
+// The member's newest plan that is not cancelled: the same one the website looks at (backend/src/queries.ts, loadMembers).
+// "Let in anyway" counts only for the plan it was given for (plan_end = that plan's end date): a renewed or edited plan ends it.
+const MEMBERS_SQL = (withAllowed) => `SELECT m.member_no, m.name, cur.status AS ms_status, cur.end_date, ${withAllowed ? "a.until_date" : "NULL"} AS allow_until
+FROM members m
+LEFT JOIN memberships cur ON cur.id = (
+  SELECT id FROM memberships WHERE member_id = m.id AND status != 'cancelled' ORDER BY end_date DESC, id DESC LIMIT 1)
+${withAllowed ? "LEFT JOIN machine_allowed a ON a.member_id = m.id AND a.plan_end = cur.end_date" : ""}
+WHERE m.club_id = ?`;
+
+const toMember = (r) => ({
+  memberNo: String(r.member_no),
+  name: String(r.name),
+  status: r.ms_status == null ? null : String(r.ms_status),
+  endDate: r.end_date == null ? null : String(r.end_date),
+  allowUntil: r.allow_until == null ? null : String(r.allow_until),
+});
+
+/**
+ * What the "expired members" rules need from the database (read only): the website's switch, the machine IDs this program
+ * has switched off, the database's own clock and, when they are needed (the switch is on, somebody is switched off, or
+ * `always` is set), every member with the end of their newest plan and the day staff let them in until (if any).
+ * With `lenient`, tables that do not exist yet read as "switch off, nobody allowed, nobody stopped".
+ */
+export async function readAccessFacts(db, clubId, { lenient = false, always = false } = {}) {
+  let first;
+  try {
+    first = await db.batch(
+      [
+        { sql: "SELECT stop_expired, verified_serial FROM machine_settings WHERE club_id = ?", args: [clubId] },
+        { sql: "SELECT device_user_id FROM machine_stopped WHERE club_id = ?", args: [clubId] },
+        { sql: "SELECT strftime('%Y-%m-%d %H:%M:%S', 'now') AS now", args: [] },
+      ],
+      "read",
+    );
+  } catch (err) {
+    if (!lenient || !missingTable(err)) throw err;
+    const members = await db.execute({ sql: MEMBERS_SQL(false), args: [clubId] });
+    return { stopExpired: false, verifiedSerial: null, members: members.rows.map(toMember), recorded: new Set(), serverNow: null, tablesMissing: true };
+  }
+  const [settings, stopped, clock] = first;
+  const row = settings.rows[0];
+  const stopExpired = row !== undefined && Number(row.stop_expired) === 1;
+  const verifiedSerial = row === undefined || row.verified_serial == null ? null : String(row.verified_serial);
+  const recorded = new Set(stopped.rows.map((r) => String(r.device_user_id)));
+  let members = [];
+  if (always || stopExpired || recorded.size > 0) {
+    const result = await db.execute({ sql: MEMBERS_SQL(true), args: [clubId] });
+    members = result.rows.map(toMember);
+  }
+  return { stopExpired, verifiedSerial, members, recorded, serverNow: String(clock.rows[0].now), tablesMissing: false };
+}
+
+/** Makes the list of "switched off by this program" in the database equal `wanted` (a Set of machine IDs), given what it holds now. */
+export async function syncStoppedIds(db, clubId, current, wanted) {
+  const now = new Date().toISOString();
+  const statements = [];
+  for (const id of wanted) {
+    if (!current.has(id)) {
+      statements.push({
+        sql: "INSERT OR IGNORE INTO machine_stopped (club_id, device_user_id, stopped_at) VALUES (?, ?, ?)",
+        args: [clubId, id, now],
+      });
+    }
+  }
+  for (const id of current) {
+    if (!wanted.has(id)) statements.push({ sql: "DELETE FROM machine_stopped WHERE club_id = ? AND device_user_id = ?", args: [clubId, id] });
+  }
+  if (statements.length > 0) await withRetries(() => db.batch(statements, "write"));
+}
+
+/**
+ * Tells the website that this program has looked at the rules just now (and how it went), so the Settings page can say
+ * "checked 40 seconds ago" or show the problem. It never changes the website's own switch (stop_expired).
+ */
+export async function saveAccessStatus(db, clubId, { error = null, stoppedNow = null } = {}) {
+  const now = new Date().toISOString();
+  await withRetries(() =>
+    db.execute({
+      sql: `INSERT INTO machine_settings (club_id, stop_expired, updated_at, access_checked_at, access_error, access_error_at, stopped_now)
+VALUES (?, 0, ?, ?, ?, ?, ?)
+ON CONFLICT (club_id) DO UPDATE SET
+  access_checked_at = excluded.access_checked_at,
+  access_error = excluded.access_error,
+  access_error_at = excluded.access_error_at,
+  stopped_now = COALESCE(excluded.stopped_now, machine_settings.stopped_now)`,
+      args: [clubId, now, now, error ? String(error).slice(0, 300) : null, error ? now : null, stoppedNow],
+    }),
+  );
+}
+
+/** Turns the website's switch on or off (the "let everyone in" tool turns it off, so the program does not switch people off again). */
+export async function setStopExpired(db, clubId, on) {
+  const now = new Date().toISOString();
+  await withRetries(() =>
+    db.execute({
+      sql: `INSERT INTO machine_settings (club_id, stop_expired, updated_at) VALUES (?, ?, ?)
+ON CONFLICT (club_id) DO UPDATE SET stop_expired = excluded.stop_expired, updated_at = excluded.updated_at`,
+      args: [clubId, on ? 1 : 0, now],
+    }),
+  );
+}
+
+/**
+ * Notes that the one-person test passed on the machine with this serial number (the machine really refused a person who
+ * was switched off), or, with null, that it did not. The program switches nobody off on a machine that has not passed.
+ */
+export async function setVerified(db, clubId, serial) {
+  const now = new Date().toISOString();
+  await withRetries(() =>
+    db.execute({
+      sql: `INSERT INTO machine_settings (club_id, stop_expired, updated_at, verified_at, verified_serial) VALUES (?, 0, ?, ?, ?)
+ON CONFLICT (club_id) DO UPDATE SET verified_at = excluded.verified_at, verified_serial = excluded.verified_serial`,
+      args: [clubId, now, serial ? now : null, serial ?? null],
+    }),
+  );
 }

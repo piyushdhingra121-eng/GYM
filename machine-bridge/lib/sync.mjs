@@ -1,6 +1,9 @@
 // The long-running job: every so often visit the machine, read its check-ins and save the new ones in the database.
 // The machine keeps every check-in itself, so nothing is lost while this program, this computer or the internet is
 // off: whatever was missed is picked up at the next visit. Saving the same check-in twice is harmless.
+// After each visit it also looks at the website's "stop members whose plan has expired" switch (access-run.mjs): only
+// when that switch is ON (or was ON and people have to be let back in) does it change anything on the machine.
+import { runAccessStep } from "./access-run.mjs";
 import { clockDifferenceSeconds, describeDifference, shiftStamp, stampOf, wallClockNow } from "./clock.mjs";
 import { ensureTables, findClub, newestStamp, openDatabase, saveCheckins, saveMachine, saveMachineError } from "./db.mjs";
 import { explainDatabaseProblem, explainMachineProblem } from "./explain.mjs";
@@ -138,7 +141,15 @@ async function cycle(ctx, state) {
   }
   state.clockDiff = data.time ? clockDifferenceSeconds(data.time, club.timezone) : null;
   state.sizes = data.sizes;
-  return { ...outcome, read: Boolean(data.read), recordSize: data.read?.recordSize };
+
+  // Who the machine accepts. A problem here must never stop the copying of check-ins above, so it is caught and reported.
+  let access = { switchedOff: 0, switchedOn: 0, problem: null };
+  try {
+    access = await runAccessStep(ctx, state);
+  } catch (err) {
+    access = { switchedOff: 0, switchedOn: 0, problem: explainDatabaseProblem(err)[0] };
+  }
+  return { ...outcome, read: Boolean(data.read), recordSize: data.read?.recordSize, access };
 }
 
 /**
@@ -170,6 +181,12 @@ export async function runSync(settings, { once = false, openDb = openDatabase } 
     hadProblem: false,
     clockDiff: null,
     sizes: null,
+    accessRules: null, // the website's switch as last read (true / false / null = not read yet)
+    accessSaid: "",
+    accessLogged: "",
+    accessKey: "",
+    accessBeatAt: 0,
+    accessPausedUntil: 0,
   };
   try {
     state.newest = await guarded(() => newestStamp(db, club.id));
@@ -225,6 +242,25 @@ export async function runSync(settings, { once = false, openDb = openDatabase } 
       if (result.added > 0) {
         log(`${plural(result.added, "new check-in")} saved.`);
         quietAt = Date.now();
+      }
+      // What this program is doing about expired members, said when it first becomes known and whenever it changes.
+      const accessNow = settings.neverChange ? "never" : state.accessRules === true ? "on" : state.accessRules === false ? "off" : null;
+      if (accessNow !== null && accessNow !== state.accessSaid) {
+        state.accessSaid = accessNow;
+        log(
+          accessNow === "never"
+            ? "This computer is set never to change who the machine lets in (MACHINE_STOP_EXPIRED=off in the .env file)."
+            : accessNow === "on"
+              ? "Expired members: switched OFF on the machine while their plan is expired (the switch is on in the website's Settings)."
+              : "Expired members: not switched off (the switch in the website's Settings is off).",
+        );
+      }
+      if (result.access.problem && result.access.problem !== state.accessLogged) {
+        state.accessLogged = result.access.problem;
+        log(`Expired members: ${result.access.problem}`);
+      } else if (!result.access.problem && state.accessLogged) {
+        state.accessLogged = "";
+        log("Expired members: working again.");
       }
       if (result.tooNew > 0 || result.tooOld > 0) {
         log(

@@ -2,6 +2,7 @@ import Link from "next/link";
 import Form from "next/form";
 import { FingerprintPattern, TriangleAlert, UserRoundX, Users } from "lucide-react";
 import { getContext } from "@backend/auth";
+import { loadAllowed, loadMachineRules, loadStopped } from "@backend/machine-access";
 import { firstParam, loadMembers } from "@backend/queries";
 import {
   describeClockDifference,
@@ -15,6 +16,9 @@ import {
   type MachineRow,
 } from "@backend/checkins";
 import { addDaysStr, fmtDay, fmtShort, todayStr } from "@backend/time";
+import { can } from "@backend/types";
+import { MachineRulesSummary } from "@/components/machine-entry";
+import { MachineSteps } from "@/components/machine-steps";
 import { expiryInfo } from "@/components/member-parts";
 import { Avatar, Badge, Card, CardHeader, EmptyState, PageHeader, StateBadge, StatTile, Tabs, buttonCls, cn, inputCls } from "@/components/ui";
 
@@ -70,13 +74,20 @@ function MachineStatus({ machine }: { machine: MachineRow }) {
 
 export default async function CheckinsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
-  const { club } = await getContext();
+  const { club, user } = await getContext();
   const today = todayStr(club.timezone);
   const yesterday = addDaysStr(today, -1);
   const asked = firstParam(sp.day);
   const day = validDay(asked) && asked <= today ? asked : today;
 
-  const [members, punches, machines] = await Promise.all([loadMembers(club.id, today), loadPunches(club.id, day), loadMachines(club.id)]);
+  const [members, punches, machines, rules, stopped, allowed] = await Promise.all([
+    loadMembers(club.id, today),
+    loadPunches(club.id, day),
+    loadMachines(club.id),
+    loadMachineRules(club.id),
+    loadStopped(club.id),
+    loadAllowed(club.id),
+  ]);
   const { visits, unknown } = matchDay(punches, members);
   const notRunning = visits.filter((v) => v.member.state === "expired" || v.member.state === "frozen" || v.member.state === "noplan").length;
   const memberCheckins = visits.reduce((sum, v) => sum + v.count, 0);
@@ -100,15 +111,28 @@ export default async function CheckinsPage({ searchParams }: { searchParams: Pro
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold">The fingerprint machine is not connected yet</h2>
               <p className="mt-0.5 text-sm text-muted">
-                A small program on a computer in your gym copies every check-in from the machine to this page. The steps are in the file
-                READ-ME-FIRST.txt inside the machine-bridge folder. Once it runs, the machine shows up here and so do the check-ins.
+                A small program on a computer in your gym copies every check-in from the machine to this page. Follow the steps below once. Then the
+                machine shows up here and so do the check-ins.
               </p>
             </div>
+          </div>
+          {/* Outside the icon row, so the steps get the whole width of the card (it matters on a phone). */}
+          <div className="mt-3">
+            <MachineSteps setupOpen />
           </div>
         </Card>
       ) : (
         machines.map((m) => <MachineStatus key={m.id} machine={m} />)
       )}
+
+      <MachineRulesSummary
+        rules={rules}
+        members={members}
+        stopped={stopped}
+        allowed={allowed}
+        today={today}
+        canSeeSettings={can(user.role, "settings")}
+      />
 
       <Tabs items={tabs} />
       <Form action="/staff/checkins" className="mb-4 flex flex-wrap items-center gap-2">

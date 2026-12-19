@@ -6,7 +6,13 @@ WHAT IT DOES
   copies those check-ins into your Alpha Elite database. Then the website's "Check-ins" page shows who came today,
   which members came with an EXPIRED plan, and every member's last visit.
 
-  - It only READS from the machine. It never changes the machine's settings, people or fingerprints, and it never
+  It can also STOP members whose plan has expired, so the machine does not let them in, and let them in again as soon
+  as they renew (see "STOPPING MEMBERS WHOSE PLAN HAS EXPIRED" below). That stays OFF until you have tested it and
+  turned it on in the website.
+
+  - Normally it only READS from the machine. Only when you turn on "Stop members whose plan has expired" in the
+    website does it change the machine, and then in ONE way only: it switches a person OFF (the machine then refuses
+    their finger) and ON again. It never deletes a person or a fingerprint, never changes a fingerprint, and never
     clears anything on the machine.
   - Fingerprints are never copied anywhere. Only the time of each check-in and the ID (and the name text) the
     machine keeps for that person.
@@ -20,6 +26,10 @@ WHAT YOU NEED
      is on the machine's back or bottom). Wi-Fi models work too if they are on the same Wi-Fi.
   3. Node.js on that computer. It is free: go to https://nodejs.org , download the "LTS" version, install it.
   4. Your database address and a key for it (from the Turso website - see step 4 below).
+
+  IMPORTANT: if you still use your old gym program (Lyfo / GymNexa: LyfoClient.exe, or its small 'Lyfo Easy' tool),
+  close it while this program runs. Each time one of them connects, it copies the check-ins off the machine and then
+  CLEARS the machine's saved check-ins, so anything this program had not copied yet would be lost to it.
 
 
 STEPS (first time only)
@@ -44,10 +54,14 @@ STEPS (first time only)
   5. Double-click  3-test.bat . It reads the machine (nothing is changed) and shows:
         - the machine's model, how many people and check-ins it holds
         - how many people on the machine match your members
+        - what "Stop members whose plan has expired" would do right now (it only tells you, it changes nothing)
      If anything looks wrong, take a photo of this screen and show it to the person who set up your website.
 
   6. Double-click  4-run.bat  and leave its window open (you can minimise it). New check-ins appear on the
      website's Check-ins page about half a minute after someone checks in.
+
+  7. Only if you want to stop expired members: read "STOPPING MEMBERS WHOSE PLAN HAS EXPIRED" below. Do it after
+     step 6 works.
 
 
 MAKING IT START BY ITSELF
@@ -63,6 +77,58 @@ HOW A PERSON ON THE MACHINE IS MATCHED TO A MEMBER
   3-test.bat tells you how many people already match, and lists the ones that do not.
 
 
+STOPPING MEMBERS WHOSE PLAN HAS EXPIRED (optional)
+  What it does: the day after a member's plan ends, the program switches that person OFF on the machine, so their
+  finger is refused. When they renew, it switches them ON again by itself, within a minute. Nobody is deleted and no
+  fingerprint is touched: it is only the on/off switch in the person's record on the machine, the same one you can
+  change in the machine's own menu.
+
+  Do this once, in this order:
+    A. Make sure steps 1 to 6 above work.
+    B. Close the 4-run window (the test and 4-run should not talk to the machine at the same moment).
+    C. Stand at the machine with one person (you are fine). Double-click  5-try-one-person.bat  and follow it:
+         - type the machine ID of that person (a normal member, not an administrator)
+         - it switches that person OFF
+         - they put a finger on the machine. It must REFUSE them. Type 1.
+         - it switches them ON again
+         - they try again. It must accept them. Answer Yes.
+       "RESULT: passed" means your machine really obeys the switch. If the machine accepted them while they were
+       switched off, it says so and nobody will ever be switched off: leave the website's switch OFF, and tell the
+       person who set up your website which machine model you have.
+    D. Double-click 4-run.bat again and leave it open.
+    E. On the website: Settings > Fingerprint machine > tick "Stop members whose plan has expired" > Save.
+       Within a minute the program switches the expired members off. The Check-ins page shows who is switched off
+       now, and Settings shows how many would be stopped.
+
+  Let one person in anyway: open the member's page, find "Fingerprint entry", choose for how long (today only, a few
+  days, or until they renew) and press "Let them in". The machine accepts them within a minute. It ends by itself
+  when the days are over or when their plan is renewed or changed. "Stop letting them in" ends it at once.
+
+  It works only while 4-run.bat is open on the gym computer. If it is closed, nothing changes at the machine until it
+  runs again (the website says so on the member's page and in Settings).
+
+  If something goes wrong, or you just want everybody to get in again:
+    - double-click  6-let-everyone-in.bat . It switches everybody ON again and turns the website's switch off.
+    - or turn the switch off in the website's Settings: within a minute everybody the program switched off is
+      switched on again.
+    - if the website cannot be reached, 6-let-everyone-in.bat writes   MACHINE_STOP_EXPIRED=off   into the .env file
+      instead. Close the 4-run window then. Delete that line later to let the website decide again.
+    - you can also write  MACHINE_STOP_EXPIRED=off  in the .env file yourself, at any time: this computer then never
+      changes the machine, whatever the website says. Close 4-run and open it again for it to notice.
+
+  What it never does:
+    - touch an administrator (a person who can open the machine's menu), or anybody who is not a member
+    - switch ON a person who was switched off by hand at the machine (it only switches on the ones it switched off)
+    - touch a member whose plan is frozen or has not started
+    - switch anybody off before 5-try-one-person.bat has passed on this machine
+    - change more than 100 people in one go (the rest follow half a minute later)
+  After every change it reads the machine again and checks each person. If the machine did not do what was asked,
+  it puts everyone back, tells the website, and leaves the machine alone for 5 minutes.
+  A member can be stopped only if their member number ends in a number and no other member's number ends in the same
+  number (the machine cannot tell two people with the same ID apart).
+  Members removed from the website stay saved on the machine, as before. Remove them in the machine's menu too.
+
+
 IF SOMETHING GOES WRONG
   "Could not reach the machine"     The machine is off, its cable is out, this computer is on another network, or
                                     the address changed. Check the IP address on the machine again.
@@ -74,9 +140,17 @@ IF SOMETHING GOES WRONG
                                     at the same moment. Close that program, then wait a minute.
   Check-ins show the wrong time     The machine's own clock is wrong. Set it on the machine (menu: Date/Time).
   Everything stops at night         The computer went to sleep. Change its power settings.
+  Website: "Not tested on your machine yet"
+                                    Run 5-try-one-person.bat once (see "STOPPING MEMBERS" above).
+  Website: "has not reported"       4-run.bat is not running on the gym computer, or that computer is off.
+  A member is refused who should get in
+                                    Open their member page: "Fingerprint entry" says why. Press "Let them in anyway",
+                                    or renew their plan.
 
 
 SAFETY
   - The ".env" file (made by 2-setup.bat) contains the database key. Never upload it to GitHub, never send it.
-  - Everything the program writes is two small tables in your own database ("checkins" and "machines").
-    It does not touch members, plans or payments.
+  - The program writes only a few small tables in your own database: "checkins" and "machines" (the check-ins), and,
+    for stopping expired members, "machine_stopped" and a few columns of "machine_settings". The website itself
+    writes "machine_settings" (the switch) and "machine_allowed" (who was let in anyway). Nothing here touches
+    members, plans or payments.

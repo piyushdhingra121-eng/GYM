@@ -1,15 +1,40 @@
 // "3-test": a read-only look at the machine and (if the database is set up) at how its people match your members.
 // Nothing is changed on the machine, and nothing is written to the database (no tables are created either).
+import { nameList, planAccess } from "./access.mjs";
+import { gymToday } from "./access-run.mjs";
 import { clockDifferenceSeconds, describeDifference } from "./clock.mjs";
-import { countCheckins, findClub, openDatabase, readMembers } from "./db.mjs";
+import { countCheckins, findClub, openDatabase, readAccessFacts, readMembers } from "./db.mjs";
 import { describeDatabase } from "./env.mjs";
 import { explainDatabaseProblem, explainMachineProblem } from "./explain.mjs";
 import { matchPeople } from "./match.mjs";
 import { plural, say } from "./say.mjs";
 import { ZkClient } from "./zk-client.mjs";
-import { LayoutError } from "./zk-records.mjs";
+import { LayoutError, isCommonUser, isSwitchedOff } from "./zk-records.mjs";
 
 const METHOD = { 0: "password", 1: "fingerprint", 2: "card", 3: "card", 15: "face" };
+
+/** What "Stop members whose plan has expired" would do right now. Reads only. */
+async function previewExpired(db, gym, people, info, settings) {
+  say("");
+  say("Expired members (the switch \"Stop members whose plan has expired\" in the website's Settings):");
+  const facts = await readAccessFacts(db, gym.id, { lenient: true, always: true });
+  if (facts.tablesMissing) {
+    say("  Not set up yet: its tables are made the first time you run 4-run.bat. Nobody is switched off.");
+    return;
+  }
+  const serial = info.serial || `${settings.ip}:${settings.port}`; // the same name 4-run.bat and the one-person test use
+  const tested = facts.verifiedSerial !== null && facts.verifiedSerial === serial;
+  say(`  The switch in the website is ${facts.stopExpired ? "ON" : "OFF"}.`);
+  say(`  One-person test on this machine: ${tested ? "passed" : "not done yet (double-click 5-try-one-person.bat once; nobody is switched off before it has passed)"}.`);
+  if (people.length === 0) return;
+  const plan = planAccess({ people, members: facts.members, stopExpired: true, recorded: facts.recorded, today: gymToday(gym.timezone), limit: 1e9 });
+  const off = plan.jobs.filter((j) => j.off);
+  say(`  If it were switched on right now, ${plural(off.length, "person", "people")} would be switched off${off.length > 0 ? `: ${nameList(off, 5)}` : ""}.`);
+  const nowOff = people.filter((p) => isCommonUser(p) && isSwitchedOff(p)).length;
+  say(`  Switched off on the machine at this moment: ${nowOff.toLocaleString("en-US")} (${facts.recorded.size.toLocaleString("en-US")} of them by this program).`);
+  const admins = people.filter((p) => !isCommonUser(p)).length;
+  if (admins > 0) say(`  ${plural(admins, "administrator")} on the machine ${admins === 1 ? "is" : "are"} never touched.`);
+}
 
 export async function runCheck(settings) {
   say("Machine test (read only: nothing is changed on the machine or in the database)");
@@ -107,6 +132,7 @@ export async function runCheck(settings) {
       if (m.sameId.length >= total * 0.8) say("Good: nearly everyone matches, so the Check-ins page will show names.");
       else say("Many people on the machine do not match a member number yet. Check-ins will still be saved, and the Check-ins page lists them as \"not on your member list\".");
     }
+    await previewExpired(db, gym, people, info, settings);
   } catch (err) {
     for (const line of explainDatabaseProblem(err)) say(line);
     return 1;

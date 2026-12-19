@@ -5,6 +5,9 @@
 //   node bridge.mjs check        read-only test of the machine and the database (3-test.bat)
 //   node bridge.mjs sync         keeps copying new check-ins; Ctrl+C stops it (4-run.bat)
 //   node bridge.mjs sync --once  one visit, then stop
+//   node bridge.mjs try-one      switches ONE person off and on again to prove the machine obeys the switch (5-try-one-person.bat)
+//   node bridge.mjs release      switches everybody on again and turns the website's switch off (6-let-everyone-in.bat)
+import { runRelease, runTryOne } from "./lib/access-tools.mjs";
 import { runCheck } from "./lib/check.mjs";
 import { loadSettings } from "./lib/env.mjs";
 import { findMachines } from "./lib/find.mjs";
@@ -74,6 +77,19 @@ async function main() {
       return runSync(settings, { once: rest.includes("--once") });
     }
 
+    case "try-one": {
+      const settings = loadSettings({ need: ["machine", "database"] });
+      stopIfProblems(settings);
+      return runTryOne(settings);
+    }
+
+    case "release": {
+      // The database is optional here: when it cannot be reached, this computer is set to leave the machine alone instead.
+      const settings = loadSettings({ need: ["machine"] });
+      stopIfProblems(settings);
+      return runRelease(settings);
+    }
+
     default:
       say("Alpha Elite machine program");
       say("  node bridge.mjs setup        ask a few questions and save the answers");
@@ -81,6 +97,8 @@ async function main() {
       say("  node bridge.mjs check        read-only test");
       say("  node bridge.mjs sync         keep copying check-ins into the database (Ctrl+C stops it)");
       say("  node bridge.mjs sync --once  one visit, then stop");
+      say("  node bridge.mjs try-one      one-person test: switch one person off and on again");
+      say("  node bridge.mjs release      let everybody in again (the panic button)");
       return command === "help" ? 0 : 1;
   }
 }

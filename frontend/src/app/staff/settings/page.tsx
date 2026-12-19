@@ -3,13 +3,18 @@ import { requireManager } from "@backend/auth";
 import { q } from "@backend/db";
 import { databaseSummary } from "@backend/db-status";
 import { loadEmailHistory, loadEmailSettings, type EmailHistoryRow } from "@backend/emails";
+import { fmtAgo } from "@backend/checkins";
+import { loadAllowed, loadMachineRules, previewStops, rulesHealth, rulesNotice } from "@backend/machine-access";
 import { mailInfo } from "@backend/mailer";
-import { loadTemplates } from "@backend/queries";
+import { loadMembers, loadTemplates } from "@backend/queries";
 import { saveEmailSettings, sendTestEmail } from "@backend/actions/email";
+import { saveMachineRules } from "@backend/actions/machine";
 import { addStaff, changePassword, saveClub, saveTemplate, setStaffActive } from "@backend/actions/settings";
-import { fmtStamp } from "@backend/time";
+import { fmtStamp, todayStr } from "@backend/time";
 import { ActionForm, DialogButton, SubmitButton } from "@/components/client";
 import { EmailForm, TestEmailButton } from "@/components/email-parts";
+import { MachineRulesForm } from "@/components/machine-parts";
+import { MachineSteps } from "@/components/machine-steps";
 import { Badge, Card, CardHeader, Field, PageHeader, inputCls, type Tone } from "@/components/ui";
 
 export const metadata = { title: "Settings" };
@@ -37,13 +42,20 @@ const KIND_LABEL: Record<EmailHistoryRow["kind"], string> = { joined: "New membe
 
 export default async function SettingsPage() {
   const { club, user } = await requireManager("settings");
-  const [templates, staff, email, emails] = await Promise.all([
+  const today = todayStr(club.timezone);
+  const [templates, staff, email, emails, rules, allowed, members] = await Promise.all([
     loadTemplates(club.id),
     q<StaffRow>("SELECT id, name, email, role, active FROM staff WHERE club_id = ? ORDER BY (role = 'owner') DESC, name", [club.id]),
     loadEmailSettings(club.id),
     loadEmailHistory(club.id),
+    loadMachineRules(club.id),
+    loadAllowed(club.id),
+    loadMembers(club.id, today),
   ]);
   const isOwner = user.role === "owner";
+  const preview = previewStops(members, allowed, today);
+  const machineHealth = rulesHealth(rules);
+  const notice = rulesNotice(rules);
   // This page has just read from the database, so it is connected; the summary only says which one it is.
   const db = databaseSummary();
   const mail = mailInfo();
@@ -178,6 +190,62 @@ export default async function SettingsPage() {
                 </ul>
               </div>
             )}
+          </Card>
+
+          <Card className="p-4 sm:p-5">
+            <div className="flex items-start justify-between gap-3">
+              <h2 className="text-base font-semibold">Fingerprint machine</h2>
+              <Badge tone={rules.stopExpired ? "success" : "neutral"}>{rules.stopExpired ? "Stopping expired members" : "Not stopping anyone"}</Badge>
+            </div>
+            <p className="mt-1 text-sm text-muted">
+              Choose whether the machine at your gym door accepts members whose plan has expired. On a member&apos;s page you can let one person in anyway.
+            </p>
+
+            <div className="mt-4">
+              <MachineRulesForm action={saveMachineRules} initialOn={rules.stopExpired} />
+            </div>
+
+            <div className="mt-4 space-y-2 border-t border-border pt-4 text-sm">
+              <p>
+                {preview.wouldStop === 0 && preview.allowed === 0
+                  ? "Right now nobody with an expired plan would be stopped."
+                  : `Right now ${preview.wouldStop === 1 ? "1 expired member" : `${preview.wouldStop} expired members`} would be stopped${
+                      preview.allowed > 0 ? ` (and ${preview.allowed} let in anyway)` : ""
+                    }. Only people who are saved on the machine are affected.`}
+              </p>
+              {preview.unmatched > 0 && (
+                <p className="text-muted">
+                  {preview.unmatched === 1 ? "1 expired member cannot" : `${preview.unmatched} expired members cannot`} be linked to the machine (their member number does not end in a
+                  number, or another member has the same one), so they are never stopped.
+                </p>
+              )}
+              {rules.stopExpired && machineHealth.state === "ok" && (
+                <p className="text-muted">
+                  The machine program checked {fmtAgo(machineHealth.minutes ?? 0)} ago
+                  {rules.stoppedNow != null ? ` and has ${rules.stoppedNow === 1 ? "1 person" : `${rules.stoppedNow} people`} switched off at the machine` : ""}.
+                </p>
+              )}
+              {notice && (
+                <p role={notice.tone === "danger" ? "alert" : "status"} className={`break-words rounded-xl px-3.5 py-3 ${notice.tone === "danger" ? "bg-danger-soft text-danger" : "bg-warning-soft text-warning"}`}>
+                  {notice.text}
+                </p>
+              )}
+              {/* With the switch on and no test yet, the warning box above already says this. */}
+              {!(rules.stopExpired && machineHealth.state === "untested") && (
+                <p className="text-muted">
+                  {rules.verifiedAt
+                    ? `Tested on your machine on ${fmtStamp(rules.verifiedAt, club.timezone)}: it really refuses a person who is switched off.`
+                    : "Not tested on your machine yet. Before anyone is switched off, run 5-try-one-person.bat once on the gym computer: it checks, with one person you choose, that your machine really refuses a switched-off person."}
+                </p>
+              )}
+              <p className="text-muted">
+                It only works while the machine program (4-run) is running on the gym computer. Administrators saved on the machine are never stopped, and
+                nobody&apos;s fingerprints are deleted: a stopped member is just switched off, and switched on again when they renew or when you turn this off.
+              </p>
+              <div className="pt-1">
+                <MachineSteps />
+              </div>
+            </div>
           </Card>
 
           <Card className="p-4 sm:p-5">

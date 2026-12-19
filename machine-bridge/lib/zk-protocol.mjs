@@ -1,11 +1,14 @@
 // The "PC connection" language of ZKTeco-style fingerprint machines (Identix, K30, F18, ...), as far as this program
 // needs it. It is written from the public descriptions of that language (the open-source pyzk project and the
-// "zk-protocol" notes), not from any vendor program. Everything here only READS from the machine.
+// "zk-protocol" notes), not from any vendor program. Nearly everything here READS from the machine. The only command that
+// changes something is USER_WRQ ("save this person's record"), used for exactly one purpose: flipping a person's
+// on/off switch (see zk-client.mjs writeUser and access.mjs).
 
 export const MAGIC = Buffer.from([0x50, 0x50, 0x82, 0x7d]);
 
 /** Command and answer codes. */
 export const CMD = Object.freeze({
+  USER_WRQ: 8,
   GET_USERS: 9,
   GET_OPTION: 11,
   GET_LOGS: 13,
@@ -14,6 +17,7 @@ export const CMD = Object.freeze({
   EVENTS: 500,
   CONNECT: 1000,
   EXIT: 1001,
+  REFRESH_DATA: 1013,
   GET_VERSION: 1100,
   AUTH: 1102,
   PREPARE_DATA: 1500,

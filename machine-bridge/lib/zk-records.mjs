@@ -37,7 +37,8 @@ function pickRecordSize(totalBytes, count, sizes, looksRight) {
 /**
  * People saved on the machine.
  * `raw` is what the machine sent: 4 bytes with the total size, then the records.
- * Returns [{ uid, userId, name, privilege, card }].
+ * Returns [{ uid, userId, name, privilege, card, rec }]. `rec` is a private copy of the person's whole record, byte for
+ * byte, so that it can be written back with nothing changed but the on/off switch (see recordWithSwitch).
  */
 export function parseUsers(raw, count) {
   if (raw.length <= 4) return [];
@@ -58,6 +59,7 @@ export function parseUsers(raw, count) {
         name: text(rec.subarray(8, 16)),
         card: rec.readUInt32LE(16),
         userId: normalizeId(String(rec.readUInt32LE(24))),
+        rec: Buffer.from(rec),
       });
     } else {
       people.push({
@@ -66,10 +68,31 @@ export function parseUsers(raw, count) {
         name: text(rec.subarray(11, 35)),
         card: rec.readUInt32LE(35),
         userId: normalizeId(text(rec.subarray(48, 72))),
+        rec: Buffer.from(rec),
       });
     }
   }
   return people;
+}
+
+// The "permission" byte of a person (the third byte of the record) holds two things, as the public protocol notes say:
+//   bit 0      = 1 when the person is switched OFF (the machine does not accept them), 0 when they are switched on
+//   bits 1 - 3 = what the person may do on the machine: 0 = common user, 1 = enroller, 3 = admin, 7 = super admin
+// This program only ever flips bit 0, and only for common users: it never touches an admin or an enroller.
+export const OFF_BIT = 0x01;
+export const LEVEL_BITS = 0x0e;
+
+/** A person who only uses the machine (not an enroller or admin: those are never switched off by this program). */
+export const isCommonUser = (person) => (person.privilege & LEVEL_BITS) === 0;
+
+/** The machine is not accepting this person. */
+export const isSwitchedOff = (person) => (person.privilege & OFF_BIT) === OFF_BIT;
+
+/** A copy of a person's record with the on/off switch set (off = true) or cleared. Every other byte stays exactly as it was. */
+export function recordWithSwitch(rec, off) {
+  const copy = Buffer.from(rec);
+  copy[2] = off ? copy[2] | OFF_BIT : copy[2] & ~OFF_BIT & 0xff;
+  return copy;
 }
 
 function plausible(rec, size) {

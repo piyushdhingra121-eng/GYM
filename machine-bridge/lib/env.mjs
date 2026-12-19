@@ -96,6 +96,8 @@ export function loadSettings({ env = process.env, need = ["machine", "database"]
   const keyText = pick("MACHINE_KEY");
   const clubText = pick("MACHINE_CLUB");
   const everyText = pick("MACHINE_SYNC_SECONDS");
+  // MACHINE_STOP_EXPIRED=off: this computer NEVER changes who the machine lets in, whatever the website says.
+  const neverChange = ["off", "no", "false", "0"].includes(pick("MACHINE_STOP_EXPIRED").toLowerCase());
   const databaseUrl = pick("DATABASE_URL");
   const databaseToken = pick("DATABASE_AUTH_TOKEN");
 
@@ -122,7 +124,7 @@ export function loadSettings({ env = process.env, need = ["machine", "database"]
   if (need.includes("database") && /\.turso\.io/i.test(databaseUrl) && !databaseToken) {
     problems.push("The database key is not set (DATABASE_AUTH_TOKEN). Run 2-setup.bat to enter it.");
   }
-  return { ip, port, commKey, clubId, everySeconds, databaseUrl, databaseToken, from, problems };
+  return { ip, port, commKey, clubId, everySeconds, neverChange, databaseUrl, databaseToken, from, problems };
 }
 
 /** Where a database lives, in a few words, without the key: "xyz.turso.io" or "a file on this computer". */
